@@ -32,6 +32,7 @@ export interface Batch {
 export interface Handover { id: string; batchId: string; requestedAt: number; requestedById: string; acceptedAt: number | null; acceptedById: string | null; rejectedReason: string | null; status: "waiting" | "accepted" | "rejected" }
 export interface ProductionState {
   now: number; playing: boolean; speed: 1 | 10 | 60; demoMode: boolean; role: Role; factoryName: string;
+  searchTerm: string;
   defaultGrace: number; level3After: number; amberWait: number; redWait: number;
   drums: Drum[]; batches: Batch[]; people: Person[]; checks: Check[]; alerts: AlertRecord[]; events: EventRecord[];
   handovers: Handover[]; selectedOperatorId: string; shiftNotes: { shift: "A" | "B"; note: string; at: number; authorId: string }[];
@@ -89,7 +90,7 @@ export function createInitialState(): ProductionState {
   }));
   const ready = batches.filter((b) => b.currentStage === "Ready for Handover");
   return {
-    now, playing: false, speed: 1, demoMode: true, role: "Owner", factoryName: "Your Factory", defaultGrace: 10, level3After: 15, amberWait: 30, redWait: 60,
+    now, playing: false, speed: 1, demoMode: true, role: "Owner", factoryName: "Your Factory", searchTerm: "", defaultGrace: 10, level3After: 15, amberWait: 30, redWait: 60,
     drums, batches, people, checks, alerts: overdue ? [{ id: "AL-C-42-2", batchId: overdue.batchId, checkId: overdue.id, level: 2, createdAt: now - 5 * minute, acknowledgedAt: null, acknowledgedById: null, channel: "In-app", recipientId: "sup-a", message: "Check overdue. Supervisor acknowledgement required." }] : [],
     events: [...events, ...(overdue ? [{ id: "EV-escalation-seed", batchId: overdue.batchId, timestamp: now - 5 * minute, actorId: "system", type: "Escalated", message: "Level 2 escalation sent to Rashid." }] : [])],
     handovers: ready.map((batch, i) => ({ id: `H-${i + 1}`, batchId: batch.id, requestedAt: now - (i === 0 ? 70 : 18) * minute, requestedById: batch.supervisorId, acceptedAt: null, acceptedById: null, rejectedReason: null, status: "waiting" })),
@@ -121,7 +122,7 @@ export function advanceState(state: ProductionState, to: number): ProductionStat
     const coveredBy = person?.available === false ? person.coverPersonId : null;
     const awayUncovered = person?.available === false && !coveredBy;
     const specs: { level: 1 | 2 | 3; at: number; recipient: string; message: string }[] = [
-      { level: 1, at: check.dueAt - 10 * minute, recipient: coveredBy ?? check.assignedToId, message: coveredBy ? "Due soon. Coverage check reminder." : "Due soon. Operator check reminder." },
+      { level: awayUncovered ? 2 : 1, at: check.dueAt - 10 * minute, recipient: awayUncovered ? (state.batches.find((b) => b.id === check.batchId)?.supervisorId ?? "sup-a") : coveredBy ?? check.assignedToId, message: awayUncovered ? "Responsible operator unavailable: no cover assigned" : coveredBy ? "Due soon. Coverage check reminder." : "Due soon. Operator check reminder." },
       { level: 2, at: check.dueAt + (check.windowMinutes || state.defaultGrace) * minute, recipient: state.batches.find((b) => b.id === check.batchId)?.supervisorId ?? "sup-a", message: awayUncovered ? "Responsible operator unavailable: no cover assigned" : "Check overdue. Supervisor acknowledgement required." },
       { level: 3, at: check.dueAt + (check.windowMinutes || state.defaultGrace) * minute + state.level3After * minute, recipient: "manager", message: "Check remains unresolved. Production manager escalation." },
     ];
