@@ -10,33 +10,140 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as BatchesRouteImport } from './routes/batches'
+import { Route as DrumsRouteImport } from './routes/drums'
+import { Route as HandoversRouteImport } from './routes/handovers'
+import { Route as InsightsRouteImport } from './routes/insights'
+import { Route as OperatorRouteImport } from './routes/operator'
+import { Route as SettingsRouteImport } from './routes/settings'
+import { Route as ShiftRouteImport } from './routes/shift'
+import { Route as BatchesIdRouteImport } from './routes/batches/$id'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const BatchesRoute = BatchesRouteImport.update({
+  id: '/batches',
+  path: '/batches',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DrumsRoute = DrumsRouteImport.update({
+  id: '/drums',
+  path: '/drums',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const HandoversRoute = HandoversRouteImport.update({
+  id: '/handovers',
+  path: '/handovers',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const InsightsRoute = InsightsRouteImport.update({
+  id: '/insights',
+  path: '/insights',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const OperatorRoute = OperatorRouteImport.update({
+  id: '/operator',
+  path: '/operator',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SettingsRoute = SettingsRouteImport.update({
+  id: '/settings',
+  path: '/settings',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ShiftRoute = ShiftRouteImport.update({
+  id: '/shift',
+  path: '/shift',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const BatchesIdRoute = BatchesIdRouteImport.update({
+  id: '/$id',
+  path: '/$id',
+  getParentRoute: () => BatchesRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/batches': typeof BatchesRouteWithChildren
+  '/drums': typeof DrumsRoute
+  '/handovers': typeof HandoversRoute
+  '/insights': typeof InsightsRoute
+  '/operator': typeof OperatorRoute
+  '/settings': typeof SettingsRoute
+  '/shift': typeof ShiftRoute
+  '/batches/$id': typeof BatchesIdRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/batches': typeof BatchesRouteWithChildren
+  '/drums': typeof DrumsRoute
+  '/handovers': typeof HandoversRoute
+  '/insights': typeof InsightsRoute
+  '/operator': typeof OperatorRoute
+  '/settings': typeof SettingsRoute
+  '/shift': typeof ShiftRoute
+  '/batches/$id': typeof BatchesIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/batches': typeof BatchesRouteWithChildren
+  '/drums': typeof DrumsRoute
+  '/handovers': typeof HandoversRoute
+  '/insights': typeof InsightsRoute
+  '/operator': typeof OperatorRoute
+  '/settings': typeof SettingsRoute
+  '/shift': typeof ShiftRoute
+  '/batches/$id': typeof BatchesIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/'
+  fullPaths:
+    | '/'
+    | '/batches'
+    | '/drums'
+    | '/handovers'
+    | '/insights'
+    | '/operator'
+    | '/settings'
+    | '/shift'
+    | '/batches/$id'
   fileRoutesByTo: FileRoutesByTo
-  to: '/'
-  id: '__root__' | '/'
+  to:
+    | '/'
+    | '/batches'
+    | '/drums'
+    | '/handovers'
+    | '/insights'
+    | '/operator'
+    | '/settings'
+    | '/shift'
+    | '/batches/$id'
+  id:
+    | '__root__'
+    | '/'
+    | '/batches'
+    | '/drums'
+    | '/handovers'
+    | '/insights'
+    | '/operator'
+    | '/settings'
+    | '/shift'
+    | '/batches/$id'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  BatchesRoute: typeof BatchesRouteWithChildren
+  DrumsRoute: typeof DrumsRoute
+  HandoversRoute: typeof HandoversRoute
+  InsightsRoute: typeof InsightsRoute
+  OperatorRoute: typeof OperatorRoute
+  SettingsRoute: typeof SettingsRoute
+  ShiftRoute: typeof ShiftRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -48,11 +155,85 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/batches': {
+      id: '/batches'
+      path: '/batches'
+      fullPath: '/batches'
+      preLoaderRoute: typeof BatchesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/drums': {
+      id: '/drums'
+      path: '/drums'
+      fullPath: '/drums'
+      preLoaderRoute: typeof DrumsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/handovers': {
+      id: '/handovers'
+      path: '/handovers'
+      fullPath: '/handovers'
+      preLoaderRoute: typeof HandoversRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/insights': {
+      id: '/insights'
+      path: '/insights'
+      fullPath: '/insights'
+      preLoaderRoute: typeof InsightsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/operator': {
+      id: '/operator'
+      path: '/operator'
+      fullPath: '/operator'
+      preLoaderRoute: typeof OperatorRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/settings': {
+      id: '/settings'
+      path: '/settings'
+      fullPath: '/settings'
+      preLoaderRoute: typeof SettingsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/shift': {
+      id: '/shift'
+      path: '/shift'
+      fullPath: '/shift'
+      preLoaderRoute: typeof ShiftRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/batches/$id': {
+      id: '/batches/$id'
+      path: '/$id'
+      fullPath: '/batches/$id'
+      preLoaderRoute: typeof BatchesIdRouteImport
+      parentRoute: typeof BatchesRoute
+    }
   }
 }
 
+interface BatchesRouteChildren {
+  BatchesIdRoute: typeof BatchesIdRoute
+}
+
+const BatchesRouteChildren: BatchesRouteChildren = {
+  BatchesIdRoute: BatchesIdRoute,
+}
+
+const BatchesRouteWithChildren =
+  BatchesRoute._addFileChildren(BatchesRouteChildren)
+
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  BatchesRoute: BatchesRouteWithChildren,
+  DrumsRoute: DrumsRoute,
+  HandoversRoute: HandoversRoute,
+  InsightsRoute: InsightsRoute,
+  OperatorRoute: OperatorRoute,
+  SettingsRoute: SettingsRoute,
+  ShiftRoute: ShiftRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
