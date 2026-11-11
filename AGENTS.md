@@ -28,3 +28,7 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Project implementation rules
+- Preserve TanStack Start's file-based router for all app navigation because it is the project's supported routing foundation.
+- Keep the Production Flow concept preview fictional and browser-local, with no equipment integrations or external notification delivery, because it is a non-production demonstration.
