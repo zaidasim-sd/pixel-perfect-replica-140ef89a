@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import {
   Activity,
@@ -18,6 +18,17 @@ import {
   X,
 } from "lucide-react";
 import { toast } from "sonner";
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -30,8 +41,29 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
-import { stages, statusAt, type Batch, type Check, type CheckStatus } from "@/lib/production-flow";
-import { useProduction } from "@/lib/production-state";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  insightHistory,
+  overdueByHour,
+  responsibleOperatorId,
+  reassignCheckState,
+  shiftAt,
+  stages,
+  startOfDayPKT,
+  statusAt,
+  supervisorForShift,
+  type Batch,
+  type Check,
+  type CheckStatus,
+} from "@/lib/production-flow";
+import { PRODUCTION_STORAGE_KEY, useProduction } from "@/lib/production-state";
 
 const cx = (...v: (string | false | undefined)[]) => v.filter(Boolean).join(" ");
 const fmt = (n: number) =>
@@ -42,9 +74,13 @@ const fmt = (n: number) =>
     hour12: false,
   }).format(n);
 const duration = (ms: number) => {
-  const m = Math.max(0, Math.round(ms / 60000));
+  const m = Math.max(0, Math.floor(ms / 60000));
   return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
 };
+const countdown = (dueAt: number, now: number) =>
+  now >= dueAt
+    ? `Overdue ${duration(now - dueAt)}`
+    : `Due in ${duration(Math.max(60_000, Math.ceil((dueAt - now) / 60_000) * 60_000))}`;
 const statusClass: Record<CheckStatus, string> = {
   upcoming: "bg-emerald-50 text-emerald-700",
   due_soon: "bg-amber-50 text-amber-800",
@@ -53,10 +89,10 @@ const statusClass: Record<CheckStatus, string> = {
   missed: "bg-red-50 text-red-700",
 };
 const statusText: Record<CheckStatus, string> = {
-  upcoming: "On schedule",
-  due_soon: "Due soon",
+  upcoming: "On Schedule",
+  due_soon: "Due Soon",
   overdue: "Overdue",
-  done: "Complete",
+  done: "Done",
   missed: "Missed",
 };
 
@@ -68,10 +104,49 @@ export function ProductionView() {
   const view = pathname.split("/")[1] || "overview";
   const id = pathname.startsWith("/batches/") ? pathname.split("/")[2] : null;
   const selected = id ? (state.batches.find((b) => b.id === id) ?? null) : null;
+  const [selectedDrumId, setSelectedDrumId] = useState<string | null>(null);
+  const [awayPersonId, setAwayPersonId] = useState<string | null>(null);
+  const [awayReason, setAwayReason] = useState("Break");
+  const [coverPersonId, setCoverPersonId] = useState("");
+  const [confirmUncovered, setConfirmUncovered] = useState(false);
+  const [rejectHandoverId, setRejectHandoverId] = useState<string | null>(null);
+  const [rejectionReason, setRejectionReason] = useState("Quantity mismatch");
+  const [settingsDraft, setSettingsDraft] = useState({
+    factoryName: state.factoryName,
+    role: state.role,
+    demoMode: state.demoMode,
+    defaultGrace: state.defaultGrace,
+    level2After: state.level2After,
+    level3After: state.level3After,
+    amberWait: state.amberWait,
+    redWait: state.redWait,
+  });
+  const selectedDrum = selectedDrumId
+    ? state.drums.find((drum) => drum.id === selectedDrumId)
+    : null;
+  const drawerBatch =
+    selected ??
+    (selectedDrum?.currentBatchId
+      ? (state.batches.find((batch) => batch.id === selectedDrum.currentBatchId) ?? null)
+      : null);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("All stages");
   const [note, setNote] = useState("");
   const getStatus = (c: Check) => statusAt(c, state.now, state.defaultGrace);
+  const responsibleLabel = (batchId: string) => {
+    const person = state.people.find((item) => item.id === responsibleOperatorId(state, batchId));
+    const cover = person?.coverPersonId
+      ? state.people.find((item) => item.id === person.coverPersonId)
+      : null;
+    return person ? `${person.name}${cover ? ` · Covered by ${cover.name}` : ""}` : "Unassigned";
+  };
+  const checkOwnerLabel = (check: Check) => {
+    const person = state.people.find((item) => item.id === check.assignedToId);
+    const cover = person?.coverPersonId
+      ? state.people.find((item) => item.id === person.coverPersonId)
+      : null;
+    return person ? `${person.name}${cover ? ` · Covered by ${cover.name}` : ""}` : "Unassigned";
+  };
   const active = state.batches.filter((b) => b.currentStage !== "Handed Over").length;
   const due = state.checks.filter(
     (c) => c.completedAt === null && c.dueAt >= state.now && c.dueAt <= state.now + 30 * 60000,
@@ -79,6 +154,39 @@ export function ProductionView() {
   const overdue = state.checks.filter((c) => getStatus(c) === "overdue").length;
   const unread = state.alerts.filter((a) => !a.acknowledgedAt).length;
   const waiting = state.handovers.filter((h) => h.status === "waiting");
+  const acceptedToday = state.handovers.filter(
+    (h) => h.status === "accepted" && (h.acceptedAt ?? 0) >= startOfDayPKT(state.now),
+  );
+  const averageAcceptedWait = acceptedToday.length
+    ? Math.round(
+        acceptedToday.reduce((sum, item) => sum + (item.acceptedAt! - item.requestedAt), 0) /
+          acceptedToday.length /
+          60_000,
+      )
+    : null;
+  useEffect(() => {
+    if (view === "settings")
+      setSettingsDraft({
+        factoryName: state.factoryName,
+        role: state.role,
+        demoMode: state.demoMode,
+        defaultGrace: state.defaultGrace,
+        level2After: state.level2After,
+        level3After: state.level3After,
+        amberWait: state.amberWait,
+        redWait: state.redWait,
+      });
+  }, [
+    view,
+    state.factoryName,
+    state.role,
+    state.demoMode,
+    state.defaultGrace,
+    state.level2After,
+    state.level3After,
+    state.amberWait,
+    state.redWait,
+  ]);
   const openBatch = (batch: Batch) => {
     void navigate({ to: "/batches/$id", params: { id: batch.id } });
   };
@@ -89,7 +197,10 @@ export function ProductionView() {
           ? {
               ...c,
               completedAt: s.now,
-              completedById: s.role === "Operator" ? s.selectedOperatorId : c.assignedToId,
+              completedById:
+                view === "operator" || s.role === "Operator"
+                  ? s.selectedOperatorId
+                  : c.assignedToId,
               status: "done" as const,
               note: note.trim(),
             }
@@ -101,7 +212,10 @@ export function ProductionView() {
           id: `EV-complete-${s.now}-${check.id}`,
           batchId: check.batchId,
           timestamp: s.now,
-          actorId: s.role === "Operator" ? s.selectedOperatorId : check.assignedToId,
+          actorId:
+            view === "operator" || s.role === "Operator"
+              ? s.selectedOperatorId
+              : check.assignedToId,
           type: "Check completed",
           message: `${check.label} completed${note.trim() ? ` · ${note.trim()}` : ""}.`,
         },
@@ -121,30 +235,36 @@ export function ProductionView() {
     toast.success("Check marked complete");
   };
   const acknowledge = (alertId: string) => {
-    update((s) => ({
-      ...s,
-      alerts: s.alerts.map((a) =>
-        a.id === alertId ? { ...a, acknowledgedAt: s.now, acknowledgedById: "sup-a" } : a,
-      ),
-    }));
+    update((s) => {
+      const alert = s.alerts.find((item) => item.id === alertId);
+      if (!alert || alert.acknowledgedAt) return s;
+      const actorId = supervisorForShift(s)?.id ?? "sup-a";
+      return {
+        ...s,
+        alerts: s.alerts.map((item) =>
+          item.id === alertId
+            ? { ...item, acknowledgedAt: s.now, acknowledgedById: actorId }
+            : item,
+        ),
+        events: [
+          ...s.events,
+          {
+            id: `EV-ack-${alertId}-${s.now}`,
+            batchId: alert.batchId,
+            timestamp: s.now,
+            actorId,
+            type: "Alert acknowledged",
+            message: `Level ${alert.level} alert acknowledged.`,
+          },
+        ],
+      };
+    });
     toast.success("Alert acknowledged");
   };
   const reassignCheck = (check: Check, assignedToId: string) => {
-    update((s) => ({
-      ...s,
-      checks: s.checks.map((item) => (item.id === check.id ? { ...item, assignedToId } : item)),
-      events: [
-        ...s.events,
-        {
-          id: `EV-reassign-${s.now}-${check.id}`,
-          batchId: check.batchId,
-          timestamp: s.now,
-          actorId: "sup-a",
-          type: "Check reassigned",
-          message: `${check.label} reassigned to ${s.people.find((p) => p.id === assignedToId)?.name ?? "operator"}.`,
-        },
-      ],
-    }));
+    update((s) =>
+      reassignCheckState(s, check.id, assignedToId, supervisorForShift(s)?.id ?? "sup-a"),
+    );
     toast.success("Check ownership updated");
   };
   const reportIssue = (batch: Batch) => {
@@ -162,7 +282,7 @@ export function ProductionView() {
         acknowledgedAt: null,
         acknowledgedById: null,
         channel: "In-app" as const,
-        recipientId: batch.supervisorId,
+        recipientId: supervisorForShift(s)?.id ?? batch.supervisorId,
         message: `Issue reported · ${note.trim()}`,
       };
       return {
@@ -174,7 +294,10 @@ export function ProductionView() {
             id: `EV-issue-${s.now}`,
             batchId: batch.id,
             timestamp: s.now,
-            actorId: s.role === "Operator" ? s.selectedOperatorId : "sup-a",
+            actorId:
+              view === "operator" || s.role === "Operator"
+                ? s.selectedOperatorId
+                : (supervisorForShift(s)?.id ?? "sup-a"),
             type: "Issue reported",
             message: `Supervisor notified · ${note.trim()}`,
           },
@@ -201,7 +324,7 @@ export function ProductionView() {
           id: `H-${s.now}-${batch.id}`,
           batchId: batch.id,
           requestedAt: s.now,
-          requestedById: batch.supervisorId,
+          requestedById: supervisorForShift(s)?.id ?? batch.supervisorId,
           acceptedAt: null,
           acceptedById: null,
           rejectedReason: null,
@@ -214,7 +337,7 @@ export function ProductionView() {
           id: `EV-handover-${s.now}`,
           batchId: batch.id,
           timestamp: s.now,
-          actorId: batch.supervisorId,
+          actorId: supervisorForShift(s)?.id ?? batch.supervisorId,
           type: "Handover requested",
           message: "Batch added to the garment acceptance queue.",
         },
@@ -222,22 +345,74 @@ export function ProductionView() {
     }));
     toast.success("Handover requested");
   };
-  const assignCover = (personId: string, coverId: string) => {
-    update((s) => ({
-      ...s,
-      people: s.people.map((p) =>
-        p.id === personId
-          ? {
-              ...p,
-              available: false,
-              awayReason: "Break",
-              awaySince: s.now,
-              coverPersonId: coverId,
-            }
-          : p,
-      ),
-    }));
-    toast.success("Coverage assigned");
+  const assignCover = (personId: string, coverId: string | null, reason: string) => {
+    update((s) => {
+      const person = s.people.find((item) => item.id === personId);
+      if (!person) return s;
+      const assignedChecks = s.checks.filter(
+        (check) => check.assignedToId === personId && !check.completedAt,
+      );
+      const supervisor = supervisorForShift(s);
+      const message = "Responsible operator unavailable — no cover assigned";
+      const newAlerts = coverId
+        ? []
+        : assignedChecks.map((check) => ({
+            id: `AL-away-${personId}-${check.id}-${s.now}`,
+            batchId: check.batchId,
+            checkId: check.id,
+            level: 2 as const,
+            createdAt: s.now,
+            acknowledgedAt: null,
+            acknowledgedById: null,
+            channel: "In-app" as const,
+            recipientId: supervisor?.id ?? "sup-a",
+            message,
+          }));
+      return {
+        ...s,
+        people: s.people.map((p) =>
+          p.id === personId
+            ? {
+                ...p,
+                available: false,
+                awayReason: reason,
+                awaySince: s.now,
+                coverPersonId: coverId,
+              }
+            : p,
+        ),
+        selectedOperatorId:
+          s.selectedOperatorId === personId
+            ? (coverId ??
+              s.people.find(
+                (item) =>
+                  item.role === "Operator" &&
+                  item.available &&
+                  item.shift === shiftAt(s.now) &&
+                  item.id !== personId,
+              )?.id ??
+              "")
+            : s.selectedOperatorId,
+        alerts: [...s.alerts, ...newAlerts],
+        events: [
+          ...s.events,
+          {
+            id: `EV-away-${personId}-${s.now}`,
+            batchId: assignedChecks[0]?.batchId ?? "B-1031",
+            timestamp: s.now,
+            actorId:
+              view === "operator" || s.role === "Operator"
+                ? s.selectedOperatorId
+                : (supervisor?.id ?? "sup-a"),
+            type: coverId ? "Coverage assigned" : "Operator stepped away",
+            message: coverId
+              ? `${person.name} stepped away for ${reason}; coverage assigned to ${s.people.find((item) => item.id === coverId)?.name ?? "cover operator"}.`
+              : `${message}. Supervisor notified.`,
+          },
+        ],
+      };
+    });
+    toast.success(coverId ? "Coverage assigned" : "Supervisor notified about uncovered checks");
   };
   const acceptHandover = (hId: string) => {
     update((s) => {
@@ -247,7 +422,16 @@ export function ProductionView() {
         ...s,
         handovers: s.handovers.map((x) =>
           x.id === hId
-            ? { ...x, status: "accepted", acceptedAt: s.now, acceptedById: "garment-1" }
+            ? {
+                ...x,
+                status: "accepted",
+                acceptedAt: s.now,
+                acceptedById:
+                  s.people.find(
+                    (person) =>
+                      person.role === "Garment Receiving" && person.shift === shiftAt(s.now),
+                  )?.id ?? "garment-1",
+              }
             : x,
         ),
         batches: s.batches.map((b) =>
@@ -259,7 +443,10 @@ export function ProductionView() {
             id: `EV-accept-${s.now}`,
             batchId: h.batchId,
             timestamp: s.now,
-            actorId: "garment-1",
+            actorId:
+              s.people.find(
+                (person) => person.role === "Garment Receiving" && person.shift === shiftAt(s.now),
+              )?.id ?? "garment-1",
             type: "Handover accepted",
             message: `Garment Receiving accepted the batch after ${duration(s.now - h.requestedAt)}.`,
           },
@@ -267,6 +454,49 @@ export function ProductionView() {
       };
     });
     toast.success("Handover accepted");
+  };
+  const rejectHandover = () => {
+    if (!rejectHandoverId) return;
+    update((s) => {
+      const handover = s.handovers.find((item) => item.id === rejectHandoverId);
+      if (!handover) return s;
+      const rejecting =
+        s.people.find(
+          (person) => person.role === "Garment Receiving" && person.shift === shiftAt(s.now),
+        ) ?? s.people.find((person) => person.role === "Garment Receiving");
+      return {
+        ...s,
+        handovers: s.handovers.map((item) =>
+          item.id === rejectHandoverId
+            ? {
+                ...item,
+                status: "rejected" as const,
+                rejectedReason: rejectionReason,
+                rejectedAt: s.now,
+                rejectedById: rejecting?.id ?? "garment-1",
+              }
+            : item,
+        ),
+        batches: s.batches.map((batch) =>
+          batch.id === handover.batchId
+            ? { ...batch, currentStage: "Quality Control" as const, drumId: null }
+            : batch,
+        ),
+        events: [
+          ...s.events,
+          {
+            id: `EV-reject-${handover.id}-${s.now}`,
+            batchId: handover.batchId,
+            timestamp: s.now,
+            actorId: rejecting?.id ?? "garment-1",
+            type: "Handover rejected",
+            message: `Handover rejected: ${rejectionReason}. Batch returned to Quality Control.`,
+          },
+        ],
+      };
+    });
+    setRejectHandoverId(null);
+    toast.success("Handover rejected and returned to Quality Control");
   };
   const visibleBatches = state.batches.filter(
     (b) =>
@@ -277,6 +507,10 @@ export function ProductionView() {
     state.checks
       .filter((c) => c.batchId === batchId && c.completedAt === null)
       .sort((a, b) => a.dueAt - b.dueAt);
+  const awayPerson = state.people.find((person) => person.id === awayPersonId);
+  const uncoveredChecks = awayPersonId
+    ? state.checks.filter((check) => check.assignedToId === awayPersonId && !check.completedAt)
+    : [];
 
   return (
     <div className="space-y-6">
@@ -285,18 +519,25 @@ export function ProductionView() {
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div>
               <p className="text-xs font-semibold uppercase tracking-[.14em] text-primary">
-                Wednesday · 11 November
+                {new Intl.DateTimeFormat("en-GB", {
+                  timeZone: "Asia/Karachi",
+                  weekday: "long",
+                  day: "2-digit",
+                  month: "long",
+                }).format(state.now)}
               </p>
-              <h2 className="mt-1 text-2xl font-semibold tracking-tight">Good afternoon, Adnan</h2>
+              <h2 className="mt-1 text-2xl font-semibold tracking-tight">Good afternoon</h2>
               <p className="mt-1 text-sm text-muted-foreground">
                 Here’s the production picture across your factory.
               </p>
             </div>
             <div className="flex gap-2">
-              <Button variant="outline" onClick={() => step(15)}>
-                <Clock3 className="mr-2 size-4" />
-                Advance 15 min
-              </Button>
+              {state.demoMode && (
+                <Button variant="outline" onClick={() => step(15)}>
+                  <Clock3 className="mr-2 size-4" />
+                  Advance 15 min
+                </Button>
+              )}
               <Button onClick={() => void navigate({ to: "/drums" })}>
                 View drum floor <ArrowRight className="ml-2 size-4" />
               </Button>
@@ -333,7 +574,7 @@ export function ProductionView() {
                 to: "/shift",
               },
               {
-                label: "Awaiting handover",
+                label: "Awaiting Handover",
                 value: waiting.length,
                 sub: waiting.length
                   ? `Longest wait ${duration(Math.max(...waiting.map((h) => state.now - h.requestedAt)))}`
@@ -347,9 +588,13 @@ export function ProductionView() {
                   <CardContent className="p-4.5">
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-semibold text-slate-500">{label}</span>
-                      <span className="grid size-8 place-items-center rounded-lg bg-slate-100 text-slate-500 transition-colors group-hover:bg-brand-soft group-hover:text-primary"><Icon className="size-4" /></span>
+                      <span className="grid size-8 place-items-center rounded-lg bg-slate-100 text-slate-500 transition-colors group-hover:bg-brand-soft group-hover:text-primary">
+                        <Icon className="size-4" />
+                      </span>
                     </div>
-                    <div className="mt-4 text-3xl font-semibold tracking-[-0.04em] text-slate-900">{value}</div>
+                    <div className="mt-4 text-3xl font-semibold tracking-[-0.04em] text-slate-900">
+                      {value}
+                    </div>
                     <div className="mt-1.5 text-xs text-slate-500">{sub}</div>
                   </CardContent>
                 </Card>
@@ -383,7 +628,6 @@ export function ProductionView() {
                   .slice(0, 5)
                   .map((c) => {
                     const b = state.batches.find((x) => x.id === c.batchId)!;
-                    const p = state.people.find((x) => x.id === c.assignedToId);
                     return (
                       <div
                         key={c.id}
@@ -408,7 +652,7 @@ export function ProductionView() {
                             <span className="font-normal text-muted-foreground">· {b.drumId}</span>
                           </button>
                           <p className="truncate text-xs text-muted-foreground">
-                            {c.label} · {p?.name}
+                            {c.label} · {checkOwnerLabel(c)}
                           </p>
                         </div>
                         <Badge className={statusClass[getStatus(c)]}>
@@ -512,7 +756,7 @@ export function ProductionView() {
       {view === "drums" && (
         <>
           <PageHeading
-            title="Drum floor"
+            title="Drum Floor"
             sub="A live view of drum activity and the next assigned check."
           />
           <div className="grid gap-5 lg:grid-cols-2">
@@ -534,14 +778,16 @@ export function ProductionView() {
                       const b = state.batches.find((x) => x.id === d.currentBatchId);
                       const c = b ? checksFor(b.id)[0] : undefined;
                       const status = c ? getStatus(c) : "upcoming";
+                      const drumLabel =
+                        d.status === "maintenance"
+                          ? "Maintenance"
+                          : d.status === "idle"
+                            ? "Idle"
+                            : d.status[0]!.toUpperCase() + d.status.slice(1);
                       return (
                         <button
                           key={d.id}
-                          onClick={() =>
-                            b
-                              ? openBatch(b)
-                              : toast.message(`${d.id} is ${d.status}. No batch assigned.`)
-                          }
+                          onClick={() => setSelectedDrumId(d.id)}
                           className={cx(
                             "rounded-xl border p-4 text-left transition-all hover:-translate-y-0.5 hover:shadow-md",
                             status === "overdue" && "overdue-pulse border-red-200",
@@ -553,9 +799,15 @@ export function ProductionView() {
                               <span className="font-semibold">{d.id}</span>
                             </div>
                             <Badge
-                              className={c ? statusClass[status] : "bg-slate-100 text-slate-600"}
+                              className={
+                                c
+                                  ? statusClass[status]
+                                  : d.status === "maintenance"
+                                    ? "bg-amber-50 text-amber-800"
+                                    : "bg-slate-100 text-slate-700"
+                              }
                             >
-                              {c ? statusText[status] : d.status}
+                              {c ? statusText[status] : drumLabel}
                             </Badge>
                           </div>
                           <div className="mt-4 flex items-end justify-between">
@@ -564,7 +816,7 @@ export function ProductionView() {
                                 {b?.id ?? "No batch assigned"}
                               </p>
                               <p className="mt-1 text-sm font-medium">
-                                {b?.currentStage ?? "Available"}
+                                {b?.currentStage ?? drumLabel}
                               </p>
                             </div>
                             <div
@@ -578,26 +830,18 @@ export function ProductionView() {
                               )}
                             >
                               <p className="font-mono text-xl font-semibold">
-                                {c
-                                  ? c.dueAt < state.now
-                                    ? `+${duration(state.now - c.dueAt)}`
-                                    : duration(c.dueAt - state.now)
-                                  : "—"}
+                                {c ? countdown(c.dueAt, state.now) : "—"}
                               </p>
                               <p className="text-[10px]">
-                                {c ? `Next check · ${fmt(c.dueAt)}` : d.status}
+                                {c ? `Next check · ${fmt(c.dueAt)}` : drumLabel}
                               </p>
                             </div>
                           </div>
                           <div className="mt-4 flex items-center gap-2 border-t pt-3 text-xs text-muted-foreground">
                             <span className="grid size-6 place-items-center rounded-full bg-slate-100 font-semibold text-slate-600">
-                              {(
-                                state.people.find((p) => p.id === b?.assignedOperatorId)?.name ??
-                                "—"
-                              ).slice(0, 1)}
+                              {responsibleLabel(b?.id ?? "").slice(0, 1)}
                             </span>
-                            {state.people.find((p) => p.id === b?.assignedOperatorId)?.name ??
-                              "Unassigned"}
+                            {responsibleLabel(b?.id ?? "")}
                             <ChevronRight className="ml-auto size-4" />
                           </div>
                         </button>
@@ -685,9 +929,7 @@ export function ProductionView() {
                           </td>
                           <td className="px-3 py-3">{b.currentStage}</td>
                           <td className="px-3 py-3">{b.drumId ?? "—"}</td>
-                          <td className="px-3 py-3">
-                            {state.people.find((p) => p.id === b.assignedOperatorId)?.name}
-                          </td>
+                          <td className="px-3 py-3">{responsibleLabel(b.id)}</td>
                           <td className="px-3 py-3">
                             {c ? (
                               <>
@@ -727,14 +969,14 @@ export function ProductionView() {
       {view === "handovers" && (
         <>
           <PageHeading
-            title="Tannery handovers"
+            title="Tannery Handovers"
             sub="Review batches waiting for garment acceptance and record receipt."
           />
           <div className="grid gap-4 sm:grid-cols-3">
-            <Metric label="Waiting acceptance" value={waiting.length} icon={Clock3} />
+            <Metric label="Waiting" value={waiting.length} icon={Clock3} />
             <Metric
-              label="Accepted today"
-              value={state.handovers.filter((h) => h.status === "accepted").length}
+              label="Average wait today"
+              value={averageAcceptedWait === null ? "—" : `${averageAcceptedWait}m`}
               icon={CheckCircle2}
             />
             <Metric
@@ -754,6 +996,15 @@ export function ProductionView() {
             <CardContent className="space-y-3">
               {state.handovers.map((h) => {
                 const b = state.batches.find((x) => x.id === h.batchId);
+                const waitMs = state.now - h.requestedAt;
+                const waitingTone =
+                  h.status !== "waiting"
+                    ? ""
+                    : waitMs >= state.redWait * 60_000
+                      ? "bg-red-50 text-red-800"
+                      : waitMs >= state.amberWait * 60_000
+                        ? "bg-amber-50 text-amber-800"
+                        : "bg-blue-50 text-blue-800";
                 return (
                   <div
                     key={h.id}
@@ -775,27 +1026,90 @@ export function ProductionView() {
                       <Badge
                         className={
                           h.status === "waiting"
-                            ? "bg-blue-50 text-blue-700"
-                            : "bg-emerald-50 text-emerald-700"
+                            ? waitingTone
+                            : h.status === "accepted"
+                              ? "bg-emerald-50 text-emerald-800"
+                              : "bg-red-50 text-red-800"
                         }
                       >
-                        {h.status}
+                        {h.status === "waiting"
+                          ? waitMs >= state.redWait * 60_000
+                            ? "Escalated"
+                            : waitMs >= state.amberWait * 60_000
+                              ? "Needs attention"
+                              : "Waiting"
+                          : h.status === "accepted"
+                            ? "Accepted"
+                            : "Rejected"}
                       </Badge>
                       <p className="mt-1 text-xs text-muted-foreground">
                         {h.status === "waiting"
-                          ? duration(state.now - h.requestedAt)
-                          : `Accepted ${fmt(h.acceptedAt ?? state.now)}`}
+                          ? `Waiting ${duration(state.now - h.requestedAt)}${state.now - h.requestedAt >= state.redWait * 60_000 ? " · Escalated" : state.now - h.requestedAt >= state.amberWait * 60_000 ? " · Needs attention" : " · Normal"}`
+                          : h.status === "accepted"
+                            ? `Accepted ${fmt(h.acceptedAt ?? state.now)}`
+                            : `Rejected ${fmt(h.rejectedAt ?? state.now)} · ${h.rejectedReason ?? "Reason recorded"}`}
                       </p>
                     </div>
                     {h.status === "waiting" && (
-                      <Button onClick={() => acceptHandover(h.id)}>
-                        <CheckIcon className="mr-2 size-4" />
-                        Accept
-                      </Button>
+                      <div className="flex gap-2">
+                        <Button onClick={() => acceptHandover(h.id)}>
+                          <CheckIcon className="mr-2 size-4" />
+                          Accept
+                        </Button>
+                        <Button
+                          variant="outline"
+                          onClick={() => {
+                            setRejectHandoverId(h.id);
+                            setRejectionReason("Quantity mismatch");
+                          }}
+                        >
+                          Reject
+                        </Button>
+                      </div>
                     )}
                   </div>
                 );
               })}
+            </CardContent>
+          </Card>
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">Completed handovers</CardTitle>
+              <p className="text-xs text-muted-foreground">
+                Accepted and rejected records remain in the local audit history.
+              </p>
+            </CardHeader>
+            <CardContent className="space-y-2">
+              {state.handovers
+                .filter((item) => item.status !== "waiting")
+                .map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex flex-wrap items-center gap-3 rounded-lg border p-3 text-sm"
+                  >
+                    <span className="font-semibold">{item.batchId}</span>
+                    <Badge
+                      className={
+                        item.status === "accepted"
+                          ? "bg-emerald-50 text-emerald-800"
+                          : "bg-red-50 text-red-800"
+                      }
+                    >
+                      {item.status === "accepted" ? "Accepted" : "Rejected"}
+                    </Badge>
+                    <span className="text-muted-foreground">
+                      {item.status === "accepted"
+                        ? `Wait ${duration((item.acceptedAt ?? 0) - item.requestedAt)}`
+                        : item.rejectedReason}
+                    </span>
+                    <span className="ml-auto font-mono text-xs">
+                      {fmt(item.acceptedAt ?? item.rejectedAt ?? item.requestedAt)} PKT
+                    </span>
+                  </div>
+                ))}
+              {state.handovers.every((item) => item.status === "waiting") && (
+                <p className="text-sm text-muted-foreground">No completed handovers yet.</p>
+              )}
             </CardContent>
           </Card>
         </>
@@ -804,8 +1118,8 @@ export function ProductionView() {
       {view === "shift" && (
         <>
           <PageHeading
-            title="Shift & coverage"
-            sub="Make ownership visible when operators step away."
+            title="Shift & Coverage"
+            sub={`Make ownership visible when operators step away. ${shiftAt(state.now) ? `Shift ${shiftAt(state.now)} supervisor: ${supervisorForShift(state)?.name ?? "Unassigned"}.` : "No shift supervisor is currently on duty."}`}
           />
           <Card>
             <CardHeader>
@@ -828,7 +1142,12 @@ export function ProductionView() {
                     <div className="min-w-[100px] flex-1">
                       <div className="text-sm font-semibold">{p.name}</div>
                       <p className="text-xs text-muted-foreground">
-                        Shift {p.shift} · {p.available ? "On floor" : `Away · ${p.awayReason}`}
+                        Shift {p.shift} ·{" "}
+                        {!p.available
+                          ? `Away · ${p.awayReason}`
+                          : p.shift === shiftAt(state.now)
+                            ? "On floor"
+                            : "Off shift · Available"}
                       </p>
                     </div>
                     <Badge
@@ -843,37 +1162,18 @@ export function ProductionView() {
                       {p.available ? "Available" : p.coverPersonId ? "Covered" : "No cover"}
                     </Badge>
                     {p.available ? (
-                      <>
-                        <select
-                          id={`cover-${p.id}`}
-                          className="modern-select h-9 rounded-xl border bg-background px-2 pr-8 text-xs"
-                        >
-                          <option value="">Select cover…</option>
-                          {state.people
-                            .filter((x) => x.role === "Operator" && x.id !== p.id && x.available)
-                            .map((x) => (
-                              <option key={x.id} value={x.id}>
-                                {x.name}
-                              </option>
-                            ))}
-                        </select>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => {
-                            const el = document.getElementById(
-                              `cover-${p.id}`,
-                            ) as HTMLSelectElement;
-                            if (!el.value) {
-                              toast.error("Choose an available cover first");
-                              return;
-                            }
-                            assignCover(p.id, el.value);
-                          }}
-                        >
-                          Step away
-                        </Button>
-                      </>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          setAwayPersonId(p.id);
+                          setAwayReason("Break");
+                          setCoverPersonId("");
+                          setConfirmUncovered(false);
+                        }}
+                      >
+                        Step away
+                      </Button>
                     ) : (
                       <Button
                         size="sm"
@@ -901,6 +1201,63 @@ export function ProductionView() {
                     )}
                   </div>
                 ))}
+            </CardContent>
+          </Card>
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">Upcoming Coverage Gaps</CardTitle>
+              <p className="text-xs text-muted-foreground">
+                Open checks due within the next 60 simulated minutes without an available cover.
+              </p>
+            </CardHeader>
+            <CardContent className="space-y-2">
+              {state.checks
+                .filter(
+                  (check) =>
+                    !check.completedAt &&
+                    check.dueAt >= state.now &&
+                    check.dueAt <= state.now + 60 * 60_000,
+                )
+                .filter((check) => {
+                  const operator = state.people.find((person) => person.id === check.assignedToId);
+                  return operator?.available === false && !operator.coverPersonId;
+                })
+                .map((check) => {
+                  const batch = state.batches.find((item) => item.id === check.batchId);
+                  const operator = state.people.find((person) => person.id === check.assignedToId);
+                  return (
+                    <div
+                      key={check.id}
+                      className="flex flex-wrap items-center gap-3 rounded-xl border p-3 text-sm"
+                    >
+                      <span className="font-semibold">{check.batchId}</span>
+                      <span className="text-muted-foreground">
+                        {batch?.drumId ?? "Off drum"} · {check.label}
+                      </span>
+                      <span className="ml-auto">{operator?.name}</span>
+                      <span className="font-mono text-xs">
+                        {fmt(check.dueAt)} · {duration(check.dueAt - state.now)}
+                      </span>
+                      <Badge className={statusClass[getStatus(check)]}>
+                        {statusText[getStatus(check)]}
+                      </Badge>
+                    </div>
+                  );
+                })}
+              {!state.checks.some((check) => {
+                const operator = state.people.find((person) => person.id === check.assignedToId);
+                return (
+                  !check.completedAt &&
+                  check.dueAt >= state.now &&
+                  check.dueAt <= state.now + 60 * 60_000 &&
+                  operator?.available === false &&
+                  !operator.coverPersonId
+                );
+              }) && (
+                <p className="text-sm text-muted-foreground">
+                  No uncovered checks are due in the next hour.
+                </p>
+              )}
             </CardContent>
           </Card>
           <div className="grid gap-4 lg:grid-cols-2">
@@ -931,7 +1288,7 @@ export function ProductionView() {
             </Card>
             <Card>
               <CardHeader>
-                <CardTitle className="text-base">Shift handover</CardTitle>
+                <CardTitle className="text-base">Shift Handover Notes</CardTitle>
               </CardHeader>
               <CardContent>
                 <p className="mb-3 text-xs text-muted-foreground">
@@ -950,7 +1307,12 @@ export function ProductionView() {
                       ...s,
                       shiftNotes: [
                         ...s.shiftNotes,
-                        { shift: "A", note: note.trim(), at: s.now, authorId: "sup-a" },
+                        {
+                          shift: shiftAt(s.now) ?? "B",
+                          note: note.trim(),
+                          at: s.now,
+                          authorId: supervisorForShift(s)?.id ?? "sup-a",
+                        },
                       ],
                     }));
                     setNote("");
@@ -959,6 +1321,35 @@ export function ProductionView() {
                 >
                   Save shift note
                 </Button>
+                <div className="mt-5 space-y-3">
+                  {state.shiftNotes
+                    .slice()
+                    .sort((a, b) => b.at - a.at)
+                    .map((savedNote, index) => (
+                      <article
+                        key={`${savedNote.at}-${index}`}
+                        className={cx(
+                          "rounded-xl border p-4",
+                          index === 0 && "border-slate-300 bg-slate-50",
+                        )}
+                      >
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Badge variant="outline">Shift {savedNote.shift}</Badge>
+                          <span className="text-xs font-medium">
+                            {state.people.find((person) => person.id === savedNote.authorId)
+                              ?.name ?? "Supervisor"}
+                          </span>
+                          <time className="ml-auto font-mono text-xs text-muted-foreground">
+                            {fmt(savedNote.at)} PKT
+                          </time>
+                        </div>
+                        <p className="mt-2 whitespace-pre-wrap text-sm">{savedNote.note}</p>
+                      </article>
+                    ))}
+                  {state.shiftNotes.length === 0 && (
+                    <p className="text-sm text-muted-foreground">No shift notes recorded yet.</p>
+                  )}
+                </div>
               </CardContent>
             </Card>
           </div>
@@ -971,153 +1362,383 @@ export function ProductionView() {
             title="Insights"
             sub="A clear view of service levels and completed work in this preview."
           />
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <Metric label="On-time checks" value="94%" icon={CheckCircle2} />
-            <Metric label="Avg. handover wait" value="42m" icon={Clock3} />
-            <Metric label="Escalations" value={state.alerts.length} icon={AlertTriangle} />
-            <Metric
-              label="Batches completed"
-              value={state.handovers.filter((h) => h.status === "accepted").length}
-              icon={Activity}
-            />
-          </div>
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-base">Checks completed · 14 day trend</CardTitle>
-              <p className="text-xs text-muted-foreground">
-                Illustrative daily totals derived from preview history.
-              </p>
-            </CardHeader>
-            <CardContent>
-              <div className="flex h-52 items-end gap-2 border-b pb-2">
-                {Array.from({ length: 14 }, (_, i) => {
-                  const value = 28 + ((i * 17 + 9) % 34);
-                  return (
-                    <div
-                      key={i}
-                      className="flex h-full flex-1 flex-col items-center justify-end gap-2"
-                    >
-                      <div
-                        className="w-full max-w-10 rounded-t bg-primary/75 transition-all hover:bg-primary"
-                        style={{ height: `${value * 2.2}px` }}
-                        title={`${value} checks`}
-                      />
-                      <span className="text-[9px] text-muted-foreground">{i + 1}</span>
+          {(() => {
+            const history = insightHistory.map((record) => ({
+              ...record,
+              rate: Math.round((record.onTime / record.completed) * 1000) / 10,
+              label: new Intl.DateTimeFormat("en-GB", {
+                timeZone: "Asia/Karachi",
+                day: "2-digit",
+                month: "short",
+              }).format(record.date),
+            }));
+            const avgResponse =
+              history.reduce((total, item) => total + item.responseMinutes, 0) / history.length;
+            const avgHandover =
+              history.reduce((total, item) => total + item.handoverWaitMinutes, 0) / history.length;
+            const onTime =
+              (history.reduce((total, item) => total + item.onTime, 0) /
+                history.reduce((total, item) => total + item.completed, 0)) *
+              100;
+            const overdueWeek = history.slice(-7).reduce((total, item) => total + item.overdue, 0);
+            const grouped = new Map<
+              string,
+              { drum: string; shift: string; count: number; minutes: number }
+            >();
+            state.checks
+              .filter((check) => getStatus(check) === "overdue")
+              .forEach((check) => {
+                const batch = state.batches.find((item) => item.id === check.batchId);
+                const operator = state.people.find((person) => person.id === check.assignedToId);
+                const key = `${batch?.drumId ?? "Off drum"}|${operator?.shift ?? "—"}`;
+                const item = grouped.get(key) ?? {
+                  drum: batch?.drumId ?? "Off drum",
+                  shift: operator?.shift ?? "—",
+                  count: 0,
+                  minutes: 0,
+                };
+                item.count += 1;
+                item.minutes += Math.max(0, state.now - check.dueAt) / 60_000;
+                grouped.set(key, item);
+              });
+            return (
+              <>
+                <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                  <Metric
+                    label="Checks Completed On Time (%)"
+                    value={`${onTime.toFixed(1)}%`}
+                    icon={CheckCircle2}
+                  />
+                  <Metric
+                    label="Average Response Time to Due Checks (minutes)"
+                    value={avgResponse.toFixed(1)}
+                    icon={Clock3}
+                  />
+                  <Metric
+                    label="Overdue Checks This Week"
+                    value={overdueWeek}
+                    icon={AlertTriangle}
+                  />
+                  <Metric
+                    label="Average Handover Wait (minutes)"
+                    value={avgHandover.toFixed(0)}
+                    icon={Activity}
+                  />
+                </div>
+                <Card>
+                  <CardHeader>
+                    <CardTitle className="text-base">On-time check rate</CardTitle>
+                    <p className="text-xs text-muted-foreground">
+                      Daily completion rate · last 14 days
+                    </p>
+                  </CardHeader>
+                  <CardContent>
+                    <div className="h-64">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <LineChart
+                          data={history}
+                          margin={{ top: 8, right: 16, bottom: 14, left: 4 }}
+                        >
+                          <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                          <XAxis dataKey="label" tick={{ fontSize: 11 }} />
+                          <YAxis domain={[0, 100]} tick={{ fontSize: 11 }} unit="%" />
+                          <Tooltip formatter={(value) => [`${value}%`, "On time"]} />
+                          <Line
+                            type="monotone"
+                            dataKey="rate"
+                            name="On time"
+                            stroke="#059669"
+                            strokeWidth={3}
+                            dot={{ r: 3 }}
+                          />
+                        </LineChart>
+                      </ResponsiveContainer>
                     </div>
-                  );
-                })}
-              </div>
-              <p className="mt-3 text-[11px] text-muted-foreground">
-                Illustrative data. In a live pilot these figures come from the factory’s own check
-                records.
-              </p>
-            </CardContent>
-          </Card>
+                  </CardContent>
+                </Card>
+                <div className="grid gap-4 xl:grid-cols-2">
+                  <Card>
+                    <CardHeader>
+                      <CardTitle className="text-base">Overdue checks by hour</CardTitle>
+                      <p className="text-xs text-muted-foreground">
+                        Illustrative counts across the 24-hour shift cycle
+                      </p>
+                    </CardHeader>
+                    <CardContent>
+                      <div className="h-64">
+                        <ResponsiveContainer width="100%" height="100%">
+                          <BarChart
+                            data={overdueByHour.map((item) => ({
+                              ...item,
+                              label: `${String(item.hour).padStart(2, "0")}:00`,
+                            }))}
+                          >
+                            <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                            <XAxis dataKey="label" interval={3} tick={{ fontSize: 10 }} />
+                            <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
+                            <Tooltip />
+                            <Bar
+                              dataKey="count"
+                              name="Overdue checks"
+                              fill="#64748b"
+                              radius={[5, 5, 0, 0]}
+                            />
+                          </BarChart>
+                        </ResponsiveContainer>
+                      </div>
+                    </CardContent>
+                  </Card>
+                  <Card>
+                    <CardHeader>
+                      <CardTitle className="text-base">Average handover wait</CardTitle>
+                      <p className="text-xs text-muted-foreground">
+                        Accepted handover wait · last 14 days
+                      </p>
+                    </CardHeader>
+                    <CardContent>
+                      <div className="h-64">
+                        <ResponsiveContainer width="100%" height="100%">
+                          <BarChart data={history}>
+                            <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                            <XAxis dataKey="label" tick={{ fontSize: 10 }} />
+                            <YAxis tick={{ fontSize: 11 }} unit="m" />
+                            <Tooltip formatter={(value) => [`${value} min`, "Average wait"]} />
+                            <Bar
+                              dataKey="handoverWaitMinutes"
+                              name="Average wait"
+                              fill="#64748b"
+                              radius={[5, 5, 0, 0]}
+                            />
+                          </BarChart>
+                        </ResponsiveContainer>
+                      </div>
+                    </CardContent>
+                  </Card>
+                </div>
+                <Card>
+                  <CardHeader>
+                    <CardTitle className="text-base">Overdue checks by drum and shift</CardTitle>
+                  </CardHeader>
+                  <CardContent className="overflow-x-auto">
+                    <table className="w-full min-w-[520px] text-left text-sm">
+                      <thead className="border-b text-xs text-muted-foreground">
+                        <tr>
+                          {["Drum", "Shift", "Overdue checks", "Avg. overdue duration"].map(
+                            (heading) => (
+                              <th key={heading} className="px-3 py-3 font-medium">
+                                {heading}
+                              </th>
+                            ),
+                          )}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {Array.from(grouped.values()).map((item) => (
+                          <tr key={`${item.drum}-${item.shift}`} className="border-b last:border-0">
+                            <td className="px-3 py-3">{item.drum}</td>
+                            <td className="px-3 py-3">Shift {item.shift}</td>
+                            <td className="px-3 py-3">{item.count}</td>
+                            <td className="px-3 py-3">
+                              {Math.round(item.minutes / item.count)} min
+                            </td>
+                          </tr>
+                        ))}
+                        {grouped.size === 0 && (
+                          <tr>
+                            <td colSpan={4} className="p-5 text-center text-muted-foreground">
+                              No overdue checks right now.
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </CardContent>
+                </Card>
+                <p className="text-[11px] text-muted-foreground">
+                  Illustrative data. In a live pilot these figures come from the factory's own check
+                  records.
+                </p>
+              </>
+            );
+          })()}
         </>
       )}
 
       {view === "operator" && (
         <>
-          <div className="mx-auto max-w-2xl">
-            <PageHeading
-              title="Operator workspace"
-              sub="Your assigned check, clear context, and a fast completion flow."
-            />
-            <div className="mb-5 flex items-center gap-3 rounded-2xl border border-slate-200 bg-white p-3 shadow-[0_8px_24px_rgba(15,23,42,0.05)]">
-              <div className="grid size-10 place-items-center rounded-xl bg-primary text-[#f4b65d] shadow-sm"><Users className="size-[18px]" /></div>
-              <div className="min-w-0 flex-1">
-                <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">Working as</p>
-              <select
-                value={state.selectedOperatorId}
-                onChange={(e) => update((s) => ({ ...s, selectedOperatorId: e.target.value }))}
-                className="modern-select mt-0.5 h-7 w-full bg-transparent pr-7 text-sm font-semibold text-slate-800 outline-none"
-              >
-                {state.people
-                  .filter((p) => p.role === "Operator")
-                  .map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-              </select>
+          <div className="mx-auto w-full max-w-[390px] rounded-[2.5rem] border border-slate-200 bg-slate-100 p-2 shadow-[0_24px_70px_rgba(15,23,42,0.14)] max-sm:rounded-none max-sm:border-0 max-sm:bg-transparent max-sm:p-0 max-sm:shadow-none">
+            <div className="min-h-[700px] max-h-[82vh] overflow-y-auto rounded-[2rem] bg-white px-4 py-5 sm:px-5 max-sm:min-h-0 max-sm:max-h-none max-sm:overflow-visible max-sm:rounded-none">
+              <PageHeading
+                title="Operator View"
+                sub="Your assigned check, clear context, and a fast completion flow."
+              />
+              <div className="mb-5 flex items-center gap-3 rounded-2xl border border-slate-200 bg-white p-3 shadow-[0_8px_24px_rgba(15,23,42,0.05)]">
+                <div className="grid size-10 place-items-center rounded-xl bg-primary text-[#f4b65d] shadow-sm">
+                  <Users className="size-[18px]" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">
+                    Working as
+                  </p>
+                  <select
+                    value={state.selectedOperatorId}
+                    onChange={(e) => update((s) => ({ ...s, selectedOperatorId: e.target.value }))}
+                    className="modern-select mt-0.5 h-7 w-full bg-transparent pr-7 text-sm font-semibold text-slate-800 outline-none"
+                  >
+                    <option value="">Select an operator</option>
+                    {state.people
+                      .filter((p) => p.role === "Operator")
+                      .map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+                <Badge
+                  className="border-0 bg-slate-100 px-2.5 py-1 text-slate-600"
+                  variant="outline"
+                >
+                  {shiftAt(state.now) ? `Shift ${shiftAt(state.now)}` : "Off shift"}
+                </Badge>
               </div>
-              <Badge className="border-0 bg-slate-100 px-2.5 py-1 text-slate-600" variant="outline">Shift A</Badge>
-            </div>
-            {(() => {
-              const check = state.checks
-                .filter(
-                  (c) => c.assignedToId === state.selectedOperatorId && c.completedAt === null,
-                )
-                .sort((a, b) => a.dueAt - b.dueAt)[0];
-              const batch = check ? state.batches.find((b) => b.id === check.batchId) : null;
-              return check && batch ? (
-                <Card className="overflow-hidden border-slate-200 bg-white shadow-[0_18px_42px_rgba(15,23,42,0.09)]">
-                  <div
-                    className={cx(
-                      "h-1.5",
-                      getStatus(check) === "overdue"
-                        ? "bg-red-500"
-                        : getStatus(check) === "due_soon"
-                          ? "bg-amber-500"
-                          : "bg-emerald-500",
-                    )}
-                  />
-                  <CardContent className="p-6 sm:p-8">
-                    <div className="flex items-start justify-between gap-4">
-                      <Badge className={statusClass[getStatus(check)]}>
-                        {statusText[getStatus(check)]}
-                      </Badge>
-                      <div className="text-right">
-                        <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400">Due at</p>
-                        <span className="mt-0.5 block font-mono text-sm font-semibold text-slate-700">{fmt(check.dueAt)} PKT</span>
-                      </div>
-                    </div>
-                    <h3 className="mt-6 text-2xl font-semibold tracking-[-0.035em] text-slate-900">{check.label}</h3>
-                    <p className="mt-2 text-sm text-slate-500">
-                      Batch {batch.id} · {batch.drumId} · {batch.currentStage}
-                    </p>
-                    <div className="my-7 grid gap-3 sm:grid-cols-2">
-                      <div className="rounded-xl border border-slate-100 bg-slate-50 p-4">
-                        <p className="text-[10px] font-semibold uppercase tracking-[0.13em] text-slate-400">Assignment</p>
-                        <p className="mt-1.5 text-sm font-semibold text-slate-800">{state.people.find((p) => p.id === check.assignedToId)?.name}</p>
-                      </div>
-                      <div className="rounded-xl border border-slate-100 bg-slate-50 p-4">
-                        <p className="text-[10px] font-semibold uppercase tracking-[0.13em] text-slate-400">Check window</p>
-                        <p className="mt-1.5 text-sm font-semibold text-slate-800">{check.windowMinutes} minute grace</p>
-                      </div>
-                    </div>
-                    <label className="block text-xs font-semibold text-slate-600">Completion note <span className="font-normal text-slate-400">Optional</span></label>
-                    <Textarea
-                      className="mt-2 min-h-[104px] rounded-xl border-slate-200 bg-slate-50/60 p-3 text-sm focus:bg-white"
-                      value={note}
-                      onChange={(e) => setNote(e.target.value)}
-                      placeholder="Add an optional note"
+              {(() => {
+                const check = state.checks
+                  .filter((c) => {
+                    const assigned = state.people.find((person) => person.id === c.assignedToId);
+                    return (
+                      c.completedAt === null &&
+                      (c.assignedToId === state.selectedOperatorId ||
+                        (assigned?.coverPersonId === state.selectedOperatorId &&
+                          assigned.available === false))
+                    );
+                  })
+                  .sort((a, b) => a.dueAt - b.dueAt)[0];
+                const batch = check ? state.batches.find((b) => b.id === check.batchId) : null;
+                return check && batch ? (
+                  <Card className="overflow-hidden border-slate-200 bg-white shadow-[0_18px_42px_rgba(15,23,42,0.09)]">
+                    <div
+                      className={cx(
+                        "h-1.5",
+                        getStatus(check) === "overdue"
+                          ? "bg-red-500"
+                          : getStatus(check) === "due_soon"
+                            ? "bg-amber-500"
+                            : "bg-emerald-500",
+                      )}
                     />
-                    <Button className="mt-5 h-12 w-full" onClick={() => completeCheck(check)}>
-                      <CheckCircle2 className="mr-2 size-4" />
-                      Mark check complete
-                    </Button>
-                    <Button
-                      className="mt-3 w-full text-slate-500 hover:text-slate-800"
-                      variant="ghost"
-                      onClick={() => toast.message("Issue report recorded for supervisor review")}
-                    >
-                      Report an issue
-                    </Button>
-                  </CardContent>
-                </Card>
-              ) : (
-                <Card>
-                  <CardContent className="p-8 text-center">
-                    <ShieldCheck className="mx-auto size-8 text-emerald-600" />
-                    <p className="mt-3 font-semibold">You’re all caught up</p>
-                    <p className="mt-1 text-sm text-muted-foreground">
-                      No open checks are assigned to this operator.
-                    </p>
-                  </CardContent>
-                </Card>
-              );
-            })()}
+                    <CardContent className="p-6 sm:p-8">
+                      <div className="flex items-start justify-between gap-4">
+                        <Badge className={statusClass[getStatus(check)]}>
+                          {statusText[getStatus(check)]}
+                        </Badge>
+                        <div className="text-right">
+                          <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400">
+                            Due at
+                          </p>
+                          <span className="mt-0.5 block font-mono text-sm font-semibold text-slate-700">
+                            {fmt(check.dueAt)} PKT
+                          </span>
+                          <span
+                            className={cx(
+                              "mt-1 block text-xs font-semibold",
+                              getStatus(check) === "overdue"
+                                ? "text-red-700"
+                                : getStatus(check) === "due_soon"
+                                  ? "text-amber-700"
+                                  : "text-slate-500",
+                            )}
+                          >
+                            {countdown(check.dueAt, state.now)}
+                          </span>
+                        </div>
+                      </div>
+                      <h3 className="mt-6 text-2xl font-semibold tracking-[-0.035em] text-slate-900">
+                        {check.label}
+                      </h3>
+                      <p className="mt-2 text-sm text-slate-500">
+                        Batch {batch.id} · {batch.drumId ?? "Off drum"} · {batch.currentStage}
+                      </p>
+                      <div className="my-7 grid gap-3 sm:grid-cols-2">
+                        <div className="rounded-xl border border-slate-100 bg-slate-50 p-4">
+                          <p className="text-[10px] font-semibold uppercase tracking-[0.13em] text-slate-400">
+                            Assignment
+                          </p>
+                          <p className="mt-1.5 text-sm font-semibold text-slate-800">
+                            {(() => {
+                              const owner = state.people.find(
+                                (person) => person.id === check.assignedToId,
+                              );
+                              const cover = owner?.coverPersonId
+                                ? state.people.find((person) => person.id === owner.coverPersonId)
+                                : null;
+                              return owner
+                                ? `${owner.name}${cover ? ` · Covered by ${cover.name}` : ""}`
+                                : "Unassigned";
+                            })()}
+                          </p>
+                        </div>
+                        <div className="rounded-xl border border-slate-100 bg-slate-50 p-4">
+                          <p className="text-[10px] font-semibold uppercase tracking-[0.13em] text-slate-400">
+                            Check window
+                          </p>
+                          <p className="mt-1.5 text-sm font-semibold text-slate-800">
+                            {check.windowMinutes} minute grace
+                          </p>
+                        </div>
+                      </div>
+                      <label className="block text-xs font-semibold text-slate-600">
+                        Completion note <span className="font-normal text-slate-400">Optional</span>
+                      </label>
+                      <Textarea
+                        className="mt-2 min-h-[104px] rounded-xl border-slate-200 bg-slate-50/60 p-3 text-sm focus:bg-white"
+                        value={note}
+                        onChange={(e) => setNote(e.target.value)}
+                        placeholder="Add an optional note"
+                      />
+                      <Button
+                        className="mt-5 h-16 w-full rounded-2xl text-xl font-extrabold tracking-[0.08em]"
+                        onClick={() => completeCheck(check)}
+                      >
+                        <CheckCircle2 className="mr-2 size-4" />
+                        DONE
+                      </Button>
+                      <Button
+                        className="mt-3 h-12 w-full text-slate-600 hover:text-slate-900"
+                        variant="ghost"
+                        onClick={() => reportIssue(batch)}
+                      >
+                        Report Issue
+                      </Button>
+                      <Button
+                        className="mt-2 h-12 w-full rounded-xl"
+                        variant="outline"
+                        onClick={() => {
+                          setAwayPersonId(state.selectedOperatorId);
+                          setAwayReason("Break");
+                          setCoverPersonId("");
+                          setConfirmUncovered(false);
+                        }}
+                      >
+                        I Need to Step Away
+                      </Button>
+                    </CardContent>
+                  </Card>
+                ) : (
+                  <Card>
+                    <CardContent className="p-8 text-center">
+                      <ShieldCheck className="mx-auto size-8 text-emerald-600" />
+                      <p className="mt-3 font-semibold">You’re all caught up</p>
+                      <p className="mt-1 text-sm text-muted-foreground">
+                        {state.selectedOperatorId
+                          ? "No open checks are assigned to this operator."
+                          : "No operator is available on this shift. Select an operator above to review their checks."}
+                      </p>
+                    </CardContent>
+                  </Card>
+                );
+              })()}
+            </div>
           </div>
         </>
       )}
@@ -1135,87 +1756,208 @@ export function ProductionView() {
                   Factory name
                   <Input
                     className="mt-2"
-                    value={state.factoryName}
-                    onChange={(e) => update((s) => ({ ...s, factoryName: e.target.value }))}
+                    value={settingsDraft.factoryName}
+                    onChange={(e) =>
+                      setSettingsDraft((draft) => ({ ...draft, factoryName: e.target.value }))
+                    }
                   />
                 </label>
                 <label className="block text-sm">
-                  Default grace window
+                  Default role
+                  <select
+                    className="modern-select mt-2 h-10 w-full rounded-xl border bg-background px-3 pr-8"
+                    value={settingsDraft.role}
+                    onChange={(e) =>
+                      setSettingsDraft((draft) => ({
+                        ...draft,
+                        role: e.target.value as typeof draft.role,
+                      }))
+                    }
+                  >
+                    <option>Owner</option>
+                    <option>Supervisor</option>
+                    <option>Operator</option>
+                  </select>
+                </label>
+                <label className="block text-sm">
+                  Check grace window (minutes)
                   <Input
                     className="mt-2"
                     type="number"
                     min="1"
                     max="60"
-                    value={state.defaultGrace}
+                    value={settingsDraft.defaultGrace}
                     onChange={(e) =>
-                      update((s) => ({ ...s, defaultGrace: Math.max(1, Number(e.target.value)) }))
+                      setSettingsDraft((draft) => ({
+                        ...draft,
+                        defaultGrace: Number(e.target.value),
+                      }))
                     }
                   />
                 </label>
                 <label className="block text-sm">
-                  Level 3 escalation after (minutes)
+                  Level 2 escalation delay after grace (minutes)
+                  <Input
+                    className="mt-2"
+                    type="number"
+                    min="0"
+                    value={settingsDraft.level2After}
+                    onChange={(e) =>
+                      setSettingsDraft((draft) => ({
+                        ...draft,
+                        level2After: Number(e.target.value),
+                      }))
+                    }
+                  />
+                </label>
+                <label className="block text-sm">
+                  Level 3 escalation after Level 2 (minutes)
                   <Input
                     className="mt-2"
                     type="number"
                     min="1"
-                    value={state.level3After}
+                    value={settingsDraft.level3After}
                     onChange={(e) =>
-                      update((s) => ({ ...s, level3After: Math.max(1, Number(e.target.value)) }))
+                      setSettingsDraft((draft) => ({
+                        ...draft,
+                        level3After: Number(e.target.value),
+                      }))
+                    }
+                  />
+                </label>
+                <div className="grid grid-cols-2 gap-3">
+                  <label className="block text-sm">
+                    Handover amber (minutes)
+                    <Input
+                      className="mt-2"
+                      type="number"
+                      min="1"
+                      value={settingsDraft.amberWait}
+                      onChange={(e) =>
+                        setSettingsDraft((draft) => ({
+                          ...draft,
+                          amberWait: Number(e.target.value),
+                        }))
+                      }
+                    />
+                  </label>
+                  <label className="block text-sm">
+                    Handover red (minutes)
+                    <Input
+                      className="mt-2"
+                      type="number"
+                      min="1"
+                      value={settingsDraft.redWait}
+                      onChange={(e) =>
+                        setSettingsDraft((draft) => ({ ...draft, redWait: Number(e.target.value) }))
+                      }
+                    />
+                  </label>
+                </div>
+                <label className="flex items-center justify-between rounded-xl border p-3 text-sm">
+                  Demo Mode{" "}
+                  <input
+                    type="checkbox"
+                    checked={settingsDraft.demoMode}
+                    onChange={(e) =>
+                      setSettingsDraft((draft) => ({ ...draft, demoMode: e.target.checked }))
                     }
                   />
                 </label>
               </CardContent>
             </Card>
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-base">Demo controls</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-3">
-                <p className="text-sm text-muted-foreground">
-                  All changes stay in this browser and are illustrative.
-                </p>
-                <Button
-                  variant="outline"
-                  className="w-full justify-start"
-                  onClick={() => {
-                    update((s) => ({ ...s, now: s.now + 15 * 60000 }));
-                    toast.success("Simulated time advanced 15 minutes");
-                  }}
-                >
-                  <Clock3 className="mr-2 size-4" />
-                  Advance clock 15 minutes
-                </Button>
-                <Button
-                  variant="outline"
-                  className="w-full justify-start"
-                  onClick={() => {
-                    update((s) => ({ ...s, now: s.now, playing: !s.playing }));
-                    toast.message("Use the clock controls in the header");
-                  }}
-                >
-                  <Activity className="mr-2 size-4" />
-                  {state.playing ? "Pause clock" : "Play clock"}
-                </Button>
-                <Button
-                  variant="destructive"
-                  className="w-full"
-                  onClick={() => {
-                    if (
-                      window.confirm(
-                        "Reset all local demo changes and restore the original scenario data?",
-                      )
-                    ) {
-                      reset();
-                      toast.success("Demo data reset");
-                    }
-                  }}
-                >
-                  <X className="mr-2 size-4" />
-                  Reset demo data
-                </Button>
-              </CardContent>
-            </Card>
+            {settingsDraft.demoMode && (
+              <Card>
+                <CardHeader>
+                  <CardTitle className="text-base">Demo controls</CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-3">
+                  <p className="text-sm text-muted-foreground">
+                    All changes stay in this browser and are illustrative.
+                  </p>
+                  <Button
+                    variant="outline"
+                    className="w-full justify-start"
+                    onClick={() => {
+                      step(15);
+                      toast.success("Simulated time advanced 15 minutes");
+                    }}
+                  >
+                    <Clock3 className="mr-2 size-4" />
+                    Advance clock 15 minutes
+                  </Button>
+                  <Button
+                    variant="outline"
+                    className="w-full justify-start"
+                    onClick={() => {
+                      update((s) => ({ ...s, playing: !s.playing }));
+                      toast.message("Use the clock controls in the header");
+                    }}
+                  >
+                    <Activity className="mr-2 size-4" />
+                    {state.playing ? "Pause clock" : "Play clock"}
+                  </Button>
+                  <Button
+                    variant="destructive"
+                    className="w-full"
+                    onClick={() => {
+                      if (
+                        window.confirm(
+                          "Reset all local demo changes and restore the original scenario data?",
+                        )
+                      ) {
+                        reset();
+                        toast.success("Demo data reset");
+                      }
+                    }}
+                  >
+                    <X className="mr-2 size-4" />
+                    Reset demo data
+                  </Button>
+                </CardContent>
+              </Card>
+            )}
           </div>
+          <Button
+            className="w-full sm:w-auto"
+            onClick={() => {
+              const values = [
+                settingsDraft.defaultGrace,
+                settingsDraft.level2After,
+                settingsDraft.level3After,
+                settingsDraft.amberWait,
+                settingsDraft.redWait,
+              ];
+              if (
+                !settingsDraft.factoryName.trim() ||
+                values.some((value) => !Number.isFinite(value) || value < 0) ||
+                settingsDraft.defaultGrace === 0 ||
+                settingsDraft.level3After === 0 ||
+                settingsDraft.amberWait === 0 ||
+                settingsDraft.redWait <= settingsDraft.amberWait
+              ) {
+                toast.error(
+                  "Check the settings: values must be valid, and the red threshold must be greater than amber.",
+                );
+                return;
+              }
+              const next = {
+                ...state,
+                ...settingsDraft,
+                factoryName: settingsDraft.factoryName.trim(),
+                playing: settingsDraft.demoMode ? state.playing : false,
+              };
+              try {
+                window.localStorage.setItem(PRODUCTION_STORAGE_KEY, JSON.stringify(next));
+                update(() => next);
+                toast.success("Settings saved");
+              } catch {
+                toast.error("Settings could not be saved in this browser.");
+              }
+            }}
+          >
+            Save Changes
+          </Button>
         </>
       )}
 
@@ -1231,59 +1973,231 @@ export function ProductionView() {
       ].includes(view) && (
         <PageHeading title="Production Flow" sub="Choose a page from the navigation." />
       )}
-      <Sheet
-        open={Boolean(id && selected)}
+      <Dialog
+        open={Boolean(awayPerson)}
         onOpenChange={(open) => {
-          if (!open) void navigate({ to: "/batches" });
+          if (!open) {
+            setAwayPersonId(null);
+            setConfirmUncovered(false);
+          }
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>
+              {confirmUncovered
+                ? "Step away without coverage?"
+                : `Step away · ${awayPerson?.name ?? "Operator"}`}
+            </DialogTitle>
+            <DialogDescription>
+              {confirmUncovered
+                ? "These checks will remain uncovered. The supervisor will be notified."
+                : "Choose a reason and, when available, another operator to cover your checks."}
+            </DialogDescription>
+          </DialogHeader>
+          {confirmUncovered ? (
+            <div className="max-h-64 space-y-2 overflow-y-auto">
+              {uncoveredChecks.map((check) => {
+                const batch = state.batches.find((item) => item.id === check.batchId);
+                return (
+                  <div key={check.id} className="rounded-lg border p-3 text-sm">
+                    <p className="font-semibold">
+                      {check.batchId} · {batch?.drumId ?? "Off drum"}
+                    </p>
+                    <p className="mt-1">{check.label}</p>
+                    <p className="mt-1 font-mono text-xs text-muted-foreground">
+                      Due {fmt(check.dueAt)} PKT
+                    </p>
+                  </div>
+                );
+              })}
+              {uncoveredChecks.length === 0 && (
+                <p className="text-sm text-muted-foreground">
+                  No open checks are assigned right now; the supervisor will still be notified.
+                </p>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-4">
+              <div className="rounded-xl bg-slate-50 p-3 text-sm">
+                <span className="text-muted-foreground">Operator</span>
+                <p className="mt-1 font-semibold">{awayPerson?.name}</p>
+              </div>
+              <label className="block text-sm">
+                Reason
+                <select
+                  className="modern-select mt-2 h-10 w-full rounded-xl border bg-background px-3 pr-8"
+                  value={awayReason}
+                  onChange={(event) => setAwayReason(event.target.value)}
+                >
+                  <option>Break</option>
+                  <option>Prayer</option>
+                  <option>Meeting</option>
+                  <option>Other</option>
+                </select>
+              </label>
+              <label className="block text-sm">
+                Cover operator (optional)
+                <select
+                  className="modern-select mt-2 h-10 w-full rounded-xl border bg-background px-3 pr-8"
+                  value={coverPersonId}
+                  onChange={(event) => setCoverPersonId(event.target.value)}
+                >
+                  <option value="">No cover</option>
+                  {state.people
+                    .filter(
+                      (person) =>
+                        person.role === "Operator" &&
+                        person.available &&
+                        person.id !== awayPersonId &&
+                        person.shift === shiftAt(state.now),
+                    )
+                    .map((person) => (
+                      <option key={person.id} value={person.id}>
+                        {person.name}
+                      </option>
+                    ))}
+                </select>
+              </label>
+            </div>
+          )}
+          <DialogFooter>
+            {confirmUncovered ? (
+              <>
+                <Button variant="outline" onClick={() => setConfirmUncovered(false)}>
+                  Go back
+                </Button>
+                <Button
+                  variant="destructive"
+                  onClick={() => {
+                    if (awayPersonId) assignCover(awayPersonId, null, awayReason);
+                    setAwayPersonId(null);
+                    setConfirmUncovered(false);
+                  }}
+                >
+                  Confirm without cover
+                </Button>
+              </>
+            ) : (
+              <>
+                <Button variant="outline" onClick={() => setAwayPersonId(null)}>
+                  Cancel
+                </Button>
+                <Button
+                  onClick={() => {
+                    if (!awayPersonId) return;
+                    if (!coverPersonId) {
+                      setConfirmUncovered(true);
+                      return;
+                    }
+                    assignCover(awayPersonId, coverPersonId, awayReason);
+                    setAwayPersonId(null);
+                  }}
+                >
+                  Confirm Step Away
+                </Button>
+              </>
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <Dialog
+        open={Boolean(rejectHandoverId)}
+        onOpenChange={(open) => {
+          if (!open) setRejectHandoverId(null);
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Reject handover</DialogTitle>
+            <DialogDescription>
+              The batch returns to Quality Control. The original handover record will remain in
+              history.
+            </DialogDescription>
+          </DialogHeader>
+          <label className="text-sm">
+            Reason
+            <select
+              className="modern-select mt-2 h-10 w-full rounded-xl border bg-background px-3 pr-8"
+              value={rejectionReason}
+              onChange={(event) => setRejectionReason(event.target.value)}
+            >
+              <option>Quantity mismatch</option>
+              <option>Quality concern</option>
+              <option>Wrong lot</option>
+              <option>Documentation missing</option>
+              <option>Other</option>
+            </select>
+          </label>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setRejectHandoverId(null)}>
+              Cancel
+            </Button>
+            <Button variant="destructive" onClick={rejectHandover}>
+              Reject handover
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <Sheet
+        open={Boolean((id && selected) || selectedDrum)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setSelectedDrumId(null);
+            if (id) void navigate({ to: "/batches" });
+          }
         }}
       >
         <SheetContent className="w-full overflow-y-auto sm:max-w-xl">
           <SheetHeader>
             <SheetTitle>
-              {selected?.id}{" "}
+              {drawerBatch?.id ?? selectedDrum?.id}{" "}
               <Badge className="ml-2" variant="outline">
-                {selected?.priority}
+                {drawerBatch?.priority ??
+                  (selectedDrum?.status === "maintenance"
+                    ? "Maintenance"
+                    : selectedDrum?.status === "idle"
+                      ? "Idle"
+                      : selectedDrum?.status)}
               </Badge>
             </SheetTitle>
             <SheetDescription>
-              {selected?.hideType} leather · {selected?.pieces} pieces · {selected?.weightKg} kg ·{" "}
-              {selected?.orderRef}
+              {drawerBatch
+                ? `${drawerBatch.hideType} leather · ${drawerBatch.pieces} pieces · ${drawerBatch.weightKg} kg · ${drawerBatch.orderRef}`
+                : `${selectedDrum?.zone} · ${selectedDrum?.status}`}
             </SheetDescription>
           </SheetHeader>
-          {selected && (
+          {drawerBatch && (
             <div className="mt-6 space-y-6">
               <Card>
                 <CardContent className="grid grid-cols-2 gap-4 p-4 text-sm">
                   <div>
                     <p className="text-xs text-muted-foreground">Current stage</p>
-                    <p className="mt-1 font-medium">{selected.currentStage}</p>
+                    <p className="mt-1 font-medium">{drawerBatch.currentStage}</p>
                   </div>
                   <div>
                     <p className="text-xs text-muted-foreground">Drum</p>
-                    <p className="mt-1 font-medium">{selected.drumId ?? "Off drum"}</p>
+                    <p className="mt-1 font-medium">{drawerBatch.drumId ?? "Off drum"}</p>
                   </div>
                   <div>
                     <p className="text-xs text-muted-foreground">Operator</p>
-                    <p className="mt-1 font-medium">
-                      {state.people.find((p) => p.id === selected.assignedOperatorId)?.name}
-                    </p>
+                    <p className="mt-1 font-medium">{responsibleLabel(drawerBatch.id)}</p>
                   </div>
                   <div>
                     <p className="text-xs text-muted-foreground">Destination</p>
-                    <p className="mt-1 font-medium">{selected.destination}</p>
+                    <p className="mt-1 font-medium">{drawerBatch.destination}</p>
                   </div>
                 </CardContent>
               </Card>
               <section>
                 <h3 className="mb-3 text-sm font-semibold">Open checks</h3>
-                {checksFor(selected.id).map((c) => (
+                {checksFor(drawerBatch.id).map((c) => (
                   <div key={c.id} className="mb-2 rounded-lg border p-3">
                     <div className="flex items-start justify-between gap-2">
                       <div>
                         <p className="text-sm font-medium">{c.label}</p>
                         <p className="mt-1 text-xs text-muted-foreground">
-                          Due {fmt(c.dueAt)} ·{" "}
-                          {state.people.find((p) => p.id === c.assignedToId)?.name}
+                          Due {fmt(c.dueAt)} · {checkOwnerLabel(c)}
                         </p>
                       </div>
                       <Badge className={statusClass[getStatus(c)]}>
@@ -1333,7 +2247,7 @@ export function ProductionView() {
                 <h3 className="mb-3 text-sm font-semibold">Stage progress</h3>
                 <div className="space-y-2">
                   {stages.map((s, i) => {
-                    const current = stages.indexOf(selected.currentStage);
+                    const current = stages.indexOf(drawerBatch.currentStage);
                     return (
                       <div key={s} className="flex items-center gap-3 text-xs">
                         <span
@@ -1360,8 +2274,8 @@ export function ProductionView() {
                   className="mt-4 w-full"
                   variant="outline"
                   onClick={() => {
-                    const i = stages.indexOf(selected.currentStage);
-                    if (checksFor(selected.id).length) {
+                    const i = stages.indexOf(drawerBatch.currentStage);
+                    if (checksFor(drawerBatch.id).length) {
                       toast.error("Complete the open checks before advancing this batch");
                       return;
                     }
@@ -1370,19 +2284,35 @@ export function ProductionView() {
                       update((s) => ({
                         ...s,
                         batches: s.batches.map((b) =>
-                          b.id === selected.id
-                            ? { ...b, currentStage: next, stageStartedAt: s.now }
+                          b.id === drawerBatch.id
+                            ? {
+                                ...b,
+                                currentStage: next,
+                                stageStartedAt: s.now,
+                                drumId: next === "Drying" ? null : b.drumId,
+                              }
                             : b,
                         ),
+                        drums:
+                          next === "Drying" && drawerBatch.drumId
+                            ? s.drums.map((drum) =>
+                                drum.id === drawerBatch.drumId
+                                  ? { ...drum, currentBatchId: null, status: "idle" as const }
+                                  : drum,
+                              )
+                            : s.drums,
                         events: [
                           ...s.events,
                           {
                             id: `EV-stage-${s.now}`,
-                            batchId: selected.id,
+                            batchId: drawerBatch.id,
                             timestamp: s.now,
                             actorId: "sup-a",
                             type: "Stage advanced",
-                            message: `Batch advanced to ${next}.`,
+                            message:
+                              next === "Drying" && drawerBatch.drumId
+                                ? `Batch advanced to ${next}; released ${drawerBatch.drumId}.`
+                                : `Batch advanced to ${next}.`,
                           },
                         ],
                       }));
@@ -1393,8 +2323,8 @@ export function ProductionView() {
                   <ArrowRight className="mr-2 size-4" />
                   Advance stage
                 </Button>
-                {selected.currentStage === "Ready for Handover" && (
-                  <Button className="mt-2 w-full" onClick={() => requestHandover(selected)}>
+                {drawerBatch.currentStage === "Ready for Handover" && (
+                  <Button className="mt-2 w-full" onClick={() => requestHandover(drawerBatch)}>
                     <PackageCheck className="mr-2 size-4" /> Request garment handover
                   </Button>
                 )}
@@ -1403,7 +2333,7 @@ export function ProductionView() {
                 <h3 className="mb-3 text-sm font-semibold">Alerts & issues</h3>
                 <div className="space-y-2">
                   {state.alerts
-                    .filter((a) => a.batchId === selected.id)
+                    .filter((a) => a.batchId === drawerBatch.id)
                     .map((alert) => (
                       <div
                         key={alert.id}
@@ -1432,7 +2362,7 @@ export function ProductionView() {
                         )}
                       </div>
                     ))}
-                  {!state.alerts.some((a) => a.batchId === selected.id) && (
+                  {!state.alerts.some((a) => a.batchId === drawerBatch.id) && (
                     <p className="text-xs text-muted-foreground">
                       No alerts recorded for this batch.
                     </p>
@@ -1447,7 +2377,7 @@ export function ProductionView() {
                 <Button
                   className="mt-2 w-full"
                   variant="outline"
-                  onClick={() => reportIssue(selected)}
+                  onClick={() => reportIssue(drawerBatch)}
                 >
                   Report issue
                 </Button>
@@ -1456,7 +2386,7 @@ export function ProductionView() {
                 <h3 className="mb-3 text-sm font-semibold">Activity log</h3>
                 <div className="space-y-3 border-l pl-4">
                   {state.events
-                    .filter((e) => e.batchId === selected.id)
+                    .filter((e) => e.batchId === drawerBatch.id)
                     .sort((a, b) => b.timestamp - a.timestamp)
                     .slice(0, 12)
                     .map((e) => (
@@ -1471,6 +2401,28 @@ export function ProductionView() {
                 </div>
               </section>
             </div>
+          )}
+          {!drawerBatch && selectedDrum && (
+            <Card className="mt-6">
+              <CardContent className="space-y-3 p-5">
+                <p className="text-sm text-muted-foreground">Operating status</p>
+                <Badge
+                  className={
+                    selectedDrum.status === "maintenance"
+                      ? "bg-amber-50 text-amber-800"
+                      : "bg-slate-100 text-slate-700"
+                  }
+                >
+                  {selectedDrum.status === "maintenance"
+                    ? "Maintenance"
+                    : selectedDrum.status === "idle"
+                      ? "Idle"
+                      : selectedDrum.status}
+                </Badge>
+                <p className="text-sm">No batch is assigned to this drum.</p>
+                <p className="text-xs text-muted-foreground">Zone · {selectedDrum.zone}</p>
+              </CardContent>
+            </Card>
           )}
         </SheetContent>
       </Sheet>

@@ -1,5 +1,18 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { advanceState, createInitialState, type ProductionState } from "@/lib/production-flow";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
+import {
+  advanceState,
+  createInitialState,
+  migrateProductionState,
+  type ProductionState,
+} from "@/lib/production-flow";
 
 interface ProductionContextValue {
   state: ProductionState;
@@ -9,7 +22,7 @@ interface ProductionContextValue {
 }
 
 const ProductionContext = createContext<ProductionContextValue | null>(null);
-const STORAGE_KEY = "production-flow-concept-v1";
+export const PRODUCTION_STORAGE_KEY = "production-flow-concept-v1";
 
 export function ProductionProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState(createInitialState);
@@ -17,27 +30,30 @@ export function ProductionProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     try {
-      const saved = window.localStorage.getItem(STORAGE_KEY);
-      if (saved) setState(JSON.parse(saved) as ProductionState);
+      const saved = window.localStorage.getItem(PRODUCTION_STORAGE_KEY);
+      if (saved) setState(migrateProductionState(JSON.parse(saved) as ProductionState));
     } catch {
-      window.localStorage.removeItem(STORAGE_KEY);
+      window.localStorage.removeItem(PRODUCTION_STORAGE_KEY);
     }
     setHydrated(true);
   }, []);
 
   useEffect(() => {
-    if (!hydrated || !state.playing) return;
+    if (!hydrated || !state.playing || !state.demoMode) return;
     const interval = window.setInterval(() => {
       setState((current) => advanceState(current, current.now + 1000 * current.speed));
     }, 1000);
     return () => window.clearInterval(interval);
-  }, [hydrated, state.playing, state.speed]);
+  }, [hydrated, state.playing, state.speed, state.demoMode]);
 
   useEffect(() => {
-    if (hydrated) window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    if (hydrated) window.localStorage.setItem(PRODUCTION_STORAGE_KEY, JSON.stringify(state));
   }, [hydrated, state]);
 
-  const update = useCallback((change: (current: ProductionState) => ProductionState) => setState(change), []);
+  const update = useCallback(
+    (change: (current: ProductionState) => ProductionState) => setState(change),
+    [],
+  );
   const reset = useCallback(() => {
     setState(createInitialState());
   }, []);
