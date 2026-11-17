@@ -172,6 +172,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       )
       .slice(0, 5);
   }, [state.searchTerm, state.batches]);
+  const operators = state.people.filter((person) => person.role === "Operator");
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -192,10 +193,57 @@ export function AppShell({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
+  if (location.pathname === "/operator") {
+    const operator = operators.find((person) => person.id === state.selectedOperatorId);
+    return (
+      <div className="min-h-screen bg-slate-50 text-slate-900">
+        <header className="border-b border-slate-200 bg-white">
+          <div className="mx-auto flex min-h-16 max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-8">
+            <div className="flex items-center gap-3">
+              <ProductionMark />
+              <div>
+                <p className="text-sm font-semibold">Production Flow</p>
+                <p className="text-xs text-slate-500">
+                  Operator workspace · {operator?.name ?? "Select operator"} · Shift{" "}
+                  {operator?.shift ?? "—"}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <label className="sr-only" htmlFor="operator-workspace-select">
+                Select operator
+              </label>
+              <select
+                id="operator-workspace-select"
+                aria-label="Select operator"
+                value={state.selectedOperatorId}
+                onChange={(e) => update((s) => ({ ...s, selectedOperatorId: e.target.value }))}
+                className="modern-select h-10 rounded-lg border bg-white px-3 pr-8 text-sm font-medium"
+              >
+                {operators.map((person) => (
+                  <option key={person.id} value={person.id}>
+                    {person.name} · Shift {person.shift}
+                  </option>
+                ))}
+              </select>
+              <Button variant="outline" onClick={() => void navigate({ to: "/" })}>
+                Return to admin
+              </Button>
+            </div>
+          </div>
+        </header>
+        <div className="border-b border-slate-200 bg-slate-100 px-4 py-1.5 text-center text-[11px] text-slate-600">
+          Concept preview · Illustrative data · Not connected to factory equipment
+        </div>
+        <main className="mx-auto w-full max-w-[1440px] p-4 sm:p-8">{children}</main>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-background text-foreground">
       <aside
-        className={`fixed inset-y-0 left-0 z-40 flex w-[268px] flex-col border-r border-slate-200/80 bg-[linear-gradient(180deg,#ffffff_0%,#f8fafc_100%)] shadow-[12px_0_32px_rgba(15,23,42,0.035)] transition-transform lg:translate-x-0 ${mobileOpen ? "translate-x-0" : "-translate-x-full"}`}
+        className={`fixed inset-y-0 left-0 z-40 flex w-[240px] flex-col border-r border-slate-200/80 bg-white transition-transform lg:translate-x-0 ${mobileOpen ? "translate-x-0" : "-translate-x-full"}`}
       >
         <div className="flex h-[78px] items-center gap-3 border-b border-slate-200/80 px-5">
           <ProductionMark />
@@ -217,10 +265,10 @@ export function AppShell({ children }: { children: ReactNode }) {
             <X />
           </Button>
         </div>
-        <div className="px-5 pt-7 text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-400">
+        <div className="px-5 pt-5 text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-400">
           Workspace
         </div>
-        <nav className="flex-1 space-y-1 px-3 pt-3">
+        <nav className="flex-1 space-y-1 px-3 pt-2">
           {navItems.map(({ to, label, icon: Icon }) => {
             const active =
               location.pathname === to ||
@@ -230,7 +278,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 key={to}
                 to={to}
                 onClick={() => setMobileOpen(false)}
-                className={`group flex h-11 items-center gap-3 rounded-xl px-3.5 text-[13px] transition-all duration-200 ${active ? "bg-primary text-primary-foreground shadow-[0_8px_20px_rgba(36,50,74,0.16)]" : "text-slate-500 hover:bg-white hover:text-slate-900 hover:shadow-[0_2px_8px_rgba(15,23,42,0.05)]"}`}
+                className={`group flex h-10 items-center gap-3 rounded-lg px-3 text-[13px] transition-colors ${active ? "bg-primary text-primary-foreground" : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"}`}
               >
                 <Icon
                   className={`size-[17px] transition-transform duration-200 group-hover:scale-105 ${active ? "text-[#f4b65d]" : "text-slate-400 group-hover:text-primary"}`}
@@ -259,9 +307,9 @@ export function AppShell({ children }: { children: ReactNode }) {
           onClick={() => setMobileOpen(false)}
         />
       )}
-      <div className="min-w-0 lg:pl-[268px]">
+      <div className="min-w-0 lg:pl-[240px]">
         <header className="sticky top-0 z-20 border-b border-slate-200/80 bg-white/90 backdrop-blur-xl">
-          <div className="flex min-h-[68px] flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 sm:px-6 xl:px-8">
+          <div className="flex min-h-[58px] flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2 sm:px-6 xl:px-7">
             <Button
               variant="ghost"
               size="icon"
@@ -456,6 +504,18 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <option>Supervisor</option>
                 <option>Operator</option>
               </select>
+              <select
+                aria-label="Select operator for demo"
+                value={state.selectedOperatorId}
+                onChange={(e) => update((s) => ({ ...s, selectedOperatorId: e.target.value }))}
+                className="modern-select hidden h-10 max-w-[150px] rounded-xl border border-slate-200 bg-white px-3 pr-8 text-xs font-medium text-slate-700 shadow-sm outline-none md:block"
+              >
+                {operators.map((person) => (
+                  <option key={person.id} value={person.id}>
+                    {person.name}
+                  </option>
+                ))}
+              </select>
               {state.demoMode && (
                 <div className="relative">
                   <Button
@@ -555,7 +615,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         <div className="border-b border-slate-200 bg-slate-50/85 px-4 py-1.5 text-[10px] font-medium tracking-[0.01em] text-slate-600 sm:px-6 xl:px-8">
           Concept preview · Illustrative data · Not connected to factory equipment
         </div>
-        <main className="mx-auto w-full max-w-[1600px] p-4 sm:p-6 xl:p-8">{children}</main>
+        <main className="mx-auto w-full max-w-[1800px] p-4 sm:p-5 xl:p-6">{children}</main>
         {scenarioOpen && (
           <button
             aria-label="Close scenario menu"

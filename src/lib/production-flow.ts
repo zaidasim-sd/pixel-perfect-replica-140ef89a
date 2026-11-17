@@ -144,16 +144,7 @@ export const overdueByHour = [
   0, 0, 0, 0, 0, 0, 1, 2, 4, 3, 2, 5, 4, 2, 3, 7, 5, 3, 2, 4, 3, 6, 2, 1,
 ].map((count, hour) => ({ hour, count }));
 const peopleSeed: Person[] = [
-  ...[
-    "Operator 01",
-    "Operator 02",
-    "Operator 03",
-    "Operator 04",
-    "Operator 05",
-    "Operator 06",
-    "Operator 07",
-    "Operator 08",
-  ].map((name, i) => ({
+  ...["Asif", "Bilal", "Kamran", "Naveed", "Shahid", "Imran", "Faisal", "Waqas"].map((name, i) => ({
     id: `op-${i + 1}`,
     name,
     role: "Operator" as const,

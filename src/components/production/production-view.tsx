@@ -513,7 +513,7 @@ export function ProductionView() {
     : [];
 
   return (
-    <div className="space-y-6">
+    <div className={cx("space-y-5", view === "operator" && "mx-auto max-w-6xl")}>
       {view === "overview" && (
         <>
           <div className="flex flex-wrap items-end justify-between gap-3">
@@ -714,29 +714,39 @@ export function ProductionView() {
               </p>
             </CardHeader>
             <CardContent>
-              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-                {stages.map((stage, i) => {
-                  const n = state.batches.filter((b) => b.currentStage === stage).length;
+              <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-5">
+                {[
+                  { label: "Wet Processing", stages: stages.slice(0, 7) },
+                  { label: "Drying & Finishing", stages: stages.slice(7, 9) },
+                  { label: "Quality Control", stages: stages.slice(9, 10) },
+                  { label: "Waiting for Garment", stages: stages.slice(10, 11) },
+                  { label: "Handed Over", stages: stages.slice(11, 12) },
+                ].map(({ label, stages: groupedStages }) => {
+                  const n = state.batches.filter((b) =>
+                    groupedStages.includes(b.currentStage),
+                  ).length;
                   return (
                     <button
-                      key={stage}
+                      key={label}
                       onClick={() => {
-                        setFilter(stage);
+                        setFilter(groupedStages[0] ?? "All stages");
                         void navigate({ to: "/batches" });
                       }}
-                      className={cx(
-                        "rounded-lg border p-3 text-left transition-colors hover:border-primary/40 hover:bg-muted/40",
-                        i === 7 && "border-l-4 border-l-blue-400",
-                      )}
+                      className="rounded-lg border p-3 text-left transition-colors hover:border-primary/40 hover:bg-muted/40"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-medium">{stage}</span>
+                        <span className="text-xs font-medium">{label}</span>
                         <span className="text-lg font-semibold">{n}</span>
                       </div>
+                      <p className="mt-1 truncate text-[10px] text-muted-foreground">
+                        {groupedStages.join(" · ")}
+                      </p>
                       <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-slate-100">
                         <div
-                          className="h-full rounded-full bg-emerald-500"
-                          style={{ width: `${Math.max(0, n * 22)}%` }}
+                          className="h-full rounded-full bg-primary"
+                          style={{
+                            width: `${Math.max(0, Math.min(100, (n / Math.max(1, active)) * 100))}%`,
+                          }}
                         />
                       </div>
                     </button>
@@ -1372,6 +1382,19 @@ export function ProductionView() {
                 month: "short",
               }).format(record.date),
             }));
+            const rates = history.map((item) => item.rate);
+            const rateMin = Math.min(...rates);
+            const rateMax = Math.max(...rates);
+            const ratePadding = Math.max(1.5, (rateMax - rateMin) * 0.2);
+            const rateDomain: [number, number] = [
+              Math.max(0, Math.floor((rateMin - ratePadding) / 2) * 2),
+              Math.min(100, Math.ceil((rateMax + ratePadding) / 2) * 2),
+            ];
+            const handoverValues = history.map((item) => item.handoverWaitMinutes);
+            const handoverPadding = Math.max(
+              5,
+              (Math.max(...handoverValues) - Math.min(...handoverValues)) * 0.12,
+            );
             const avgResponse =
               history.reduce((total, item) => total + item.responseMinutes, 0) / history.length;
             const avgHandover =
@@ -1403,7 +1426,7 @@ export function ProductionView() {
               });
             return (
               <>
-                <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                   <Metric
                     label="Checks Completed On Time (%)"
                     value={`${onTime.toFixed(1)}%`}
@@ -1433,23 +1456,32 @@ export function ProductionView() {
                     </p>
                   </CardHeader>
                   <CardContent>
-                    <div className="h-64">
+                    <div className="h-72 sm:h-80">
                       <ResponsiveContainer width="100%" height="100%">
                         <LineChart
                           data={history}
-                          margin={{ top: 8, right: 16, bottom: 14, left: 4 }}
+                          margin={{ top: 12, right: 20, bottom: 8, left: 8 }}
                         >
                           <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                          <XAxis dataKey="label" tick={{ fontSize: 11 }} />
-                          <YAxis domain={[0, 100]} tick={{ fontSize: 11 }} unit="%" />
-                          <Tooltip formatter={(value) => [`${value}%`, "On time"]} />
+                          <XAxis dataKey="label" tick={{ fontSize: 11 }} minTickGap={14} />
+                          <YAxis
+                            domain={rateDomain}
+                            tick={{ fontSize: 11 }}
+                            unit="%"
+                            tickCount={6}
+                          />
+                          <Tooltip
+                            formatter={(value) => [`${value}%`, "On time"]}
+                            labelFormatter={(label) => `Date: ${label}`}
+                          />
                           <Line
                             type="monotone"
                             dataKey="rate"
                             name="On time"
                             stroke="#059669"
                             strokeWidth={3}
-                            dot={{ r: 3 }}
+                            dot={{ r: 4, fill: "#8B5A2B", strokeWidth: 1 }}
+                            activeDot={{ r: 6 }}
                           />
                         </LineChart>
                       </ResponsiveContainer>
@@ -1465,7 +1497,7 @@ export function ProductionView() {
                       </p>
                     </CardHeader>
                     <CardContent>
-                      <div className="h-64">
+                      <div className="h-64 sm:h-72">
                         <ResponsiveContainer width="100%" height="100%">
                           <BarChart
                             data={overdueByHour.map((item) => ({
@@ -1496,13 +1528,28 @@ export function ProductionView() {
                       </p>
                     </CardHeader>
                     <CardContent>
-                      <div className="h-64">
+                      <div className="h-64 sm:h-72">
                         <ResponsiveContainer width="100%" height="100%">
                           <BarChart data={history}>
                             <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                            <XAxis dataKey="label" tick={{ fontSize: 10 }} />
-                            <YAxis tick={{ fontSize: 11 }} unit="m" />
-                            <Tooltip formatter={(value) => [`${value} min`, "Average wait"]} />
+                            <XAxis dataKey="label" tick={{ fontSize: 10 }} minTickGap={12} />
+                            <YAxis
+                              domain={[
+                                Math.max(
+                                  0,
+                                  Math.floor((Math.min(...handoverValues) - handoverPadding) / 5) *
+                                    5,
+                                ),
+                                Math.ceil((Math.max(...handoverValues) + handoverPadding) / 5) * 5,
+                              ]}
+                              tick={{ fontSize: 11 }}
+                              unit="m"
+                              tickCount={6}
+                            />
+                            <Tooltip
+                              formatter={(value) => [`${value} min`, "Average wait"]}
+                              labelFormatter={(label) => `Date: ${label}`}
+                            />
                             <Bar
                               dataKey="handoverWaitMinutes"
                               name="Average wait"
@@ -1566,152 +1613,122 @@ export function ProductionView() {
 
       {view === "operator" && (
         <>
-          <div className="mx-auto w-full max-w-[390px] rounded-[2.5rem] border border-slate-200 bg-slate-100 p-2 shadow-[0_24px_70px_rgba(15,23,42,0.14)] max-sm:rounded-none max-sm:border-0 max-sm:bg-transparent max-sm:p-0 max-sm:shadow-none">
-            <div className="min-h-[700px] max-h-[82vh] overflow-y-auto rounded-[2rem] bg-white px-4 py-5 sm:px-5 max-sm:min-h-0 max-sm:max-h-none max-sm:overflow-visible max-sm:rounded-none">
-              <PageHeading
-                title="Operator View"
-                sub="Your assigned check, clear context, and a fast completion flow."
-              />
-              <div className="mb-5 flex items-center gap-3 rounded-2xl border border-slate-200 bg-white p-3 shadow-[0_8px_24px_rgba(15,23,42,0.05)]">
-                <div className="grid size-10 place-items-center rounded-xl bg-primary text-[#f4b65d] shadow-sm">
-                  <Users className="size-[18px]" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">
-                    Working as
-                  </p>
-                  <select
-                    value={state.selectedOperatorId}
-                    onChange={(e) => update((s) => ({ ...s, selectedOperatorId: e.target.value }))}
-                    className="modern-select mt-0.5 h-7 w-full bg-transparent pr-7 text-sm font-semibold text-slate-800 outline-none"
-                  >
-                    <option value="">Select an operator</option>
-                    {state.people
-                      .filter((p) => p.role === "Operator")
-                      .map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name}
-                        </option>
-                      ))}
-                  </select>
-                </div>
-                <Badge
-                  className="border-0 bg-slate-100 px-2.5 py-1 text-slate-600"
-                  variant="outline"
-                >
-                  {shiftAt(state.now) ? `Shift ${shiftAt(state.now)}` : "Off shift"}
-                </Badge>
-              </div>
-              {(() => {
-                const check = state.checks
-                  .filter((c) => {
-                    const assigned = state.people.find((person) => person.id === c.assignedToId);
-                    return (
-                      c.completedAt === null &&
-                      (c.assignedToId === state.selectedOperatorId ||
-                        (assigned?.coverPersonId === state.selectedOperatorId &&
-                          assigned.available === false))
-                    );
-                  })
-                  .sort((a, b) => a.dueAt - b.dueAt)[0];
-                const batch = check ? state.batches.find((b) => b.id === check.batchId) : null;
-                return check && batch ? (
-                  <Card className="overflow-hidden border-slate-200 bg-white shadow-[0_18px_42px_rgba(15,23,42,0.09)]">
-                    <div
-                      className={cx(
-                        "h-1.5",
-                        getStatus(check) === "overdue"
-                          ? "bg-red-500"
-                          : getStatus(check) === "due_soon"
-                            ? "bg-amber-500"
-                            : "bg-emerald-500",
-                      )}
+          <PageHeading
+            title="Operator View"
+            sub="Your assigned check, clear context, and a fast completion flow."
+          />
+          <div className="grid gap-5 lg:grid-cols-[minmax(0,1.4fr)_minmax(300px,0.8fr)]">
+            {(() => {
+              const check = state.checks
+                .filter((c) => {
+                  const assigned = state.people.find((person) => person.id === c.assignedToId);
+                  return (
+                    c.completedAt === null &&
+                    (c.assignedToId === state.selectedOperatorId ||
+                      (assigned?.coverPersonId === state.selectedOperatorId &&
+                        assigned.available === false))
+                  );
+                })
+                .sort((a, b) => a.dueAt - b.dueAt)[0];
+              const batch = check ? state.batches.find((b) => b.id === check.batchId) : null;
+              return check && batch ? (
+                <Card className="overflow-hidden border-slate-200 bg-white shadow-sm">
+                  <div
+                    className={cx(
+                      "h-1.5",
+                      getStatus(check) === "overdue"
+                        ? "bg-red-500"
+                        : getStatus(check) === "due_soon"
+                          ? "bg-amber-500"
+                          : "bg-emerald-500",
+                    )}
+                  />
+                  <CardContent className="p-5 sm:p-6">
+                    <div className="flex items-start justify-between gap-4">
+                      <Badge className={statusClass[getStatus(check)]}>
+                        {statusText[getStatus(check)]}
+                      </Badge>
+                      <div className="text-right">
+                        <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400">
+                          Due at
+                        </p>
+                        <span className="mt-0.5 block font-mono text-sm font-semibold text-slate-700">
+                          {fmt(check.dueAt)} PKT
+                        </span>
+                        <span
+                          className={cx(
+                            "mt-1 block text-xs font-semibold",
+                            getStatus(check) === "overdue"
+                              ? "text-red-700"
+                              : getStatus(check) === "due_soon"
+                                ? "text-amber-700"
+                                : "text-slate-500",
+                          )}
+                        >
+                          {countdown(check.dueAt, state.now)}
+                        </span>
+                      </div>
+                    </div>
+                    <h3 className="mt-6 text-2xl font-semibold tracking-[-0.035em] text-slate-900">
+                      {check.label}
+                    </h3>
+                    <p className="mt-2 text-sm text-slate-500">
+                      Batch {batch.id} · {batch.drumId ?? "Off drum"} · {batch.currentStage}
+                    </p>
+                    <div className="my-5 grid gap-3 sm:grid-cols-2">
+                      <div className="rounded-xl border border-slate-100 bg-slate-50 p-4">
+                        <p className="text-[10px] font-semibold uppercase tracking-[0.13em] text-slate-400">
+                          Assignment
+                        </p>
+                        <p className="mt-1.5 text-sm font-semibold text-slate-800">
+                          {(() => {
+                            const owner = state.people.find(
+                              (person) => person.id === check.assignedToId,
+                            );
+                            const cover = owner?.coverPersonId
+                              ? state.people.find((person) => person.id === owner.coverPersonId)
+                              : null;
+                            return owner
+                              ? `${owner.name}${cover ? ` · Covered by ${cover.name}` : ""}`
+                              : "Unassigned";
+                          })()}
+                        </p>
+                      </div>
+                      <div className="rounded-xl border border-slate-100 bg-slate-50 p-4">
+                        <p className="text-[10px] font-semibold uppercase tracking-[0.13em] text-slate-400">
+                          Check window
+                        </p>
+                        <p className="mt-1.5 text-sm font-semibold text-slate-800">
+                          {check.windowMinutes} minute grace
+                        </p>
+                      </div>
+                    </div>
+                    <label className="block text-xs font-semibold text-slate-600">
+                      Completion note <span className="font-normal text-slate-400">Optional</span>
+                    </label>
+                    <Textarea
+                      className="mt-2 min-h-[64px] rounded-xl border-slate-200 bg-slate-50/60 p-3 text-sm focus:bg-white"
+                      value={note}
+                      onChange={(e) => setNote(e.target.value)}
+                      placeholder="Add an optional note"
                     />
-                    <CardContent className="p-6 sm:p-8">
-                      <div className="flex items-start justify-between gap-4">
-                        <Badge className={statusClass[getStatus(check)]}>
-                          {statusText[getStatus(check)]}
-                        </Badge>
-                        <div className="text-right">
-                          <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400">
-                            Due at
-                          </p>
-                          <span className="mt-0.5 block font-mono text-sm font-semibold text-slate-700">
-                            {fmt(check.dueAt)} PKT
-                          </span>
-                          <span
-                            className={cx(
-                              "mt-1 block text-xs font-semibold",
-                              getStatus(check) === "overdue"
-                                ? "text-red-700"
-                                : getStatus(check) === "due_soon"
-                                  ? "text-amber-700"
-                                  : "text-slate-500",
-                            )}
-                          >
-                            {countdown(check.dueAt, state.now)}
-                          </span>
-                        </div>
-                      </div>
-                      <h3 className="mt-6 text-2xl font-semibold tracking-[-0.035em] text-slate-900">
-                        {check.label}
-                      </h3>
-                      <p className="mt-2 text-sm text-slate-500">
-                        Batch {batch.id} · {batch.drumId ?? "Off drum"} · {batch.currentStage}
-                      </p>
-                      <div className="my-7 grid gap-3 sm:grid-cols-2">
-                        <div className="rounded-xl border border-slate-100 bg-slate-50 p-4">
-                          <p className="text-[10px] font-semibold uppercase tracking-[0.13em] text-slate-400">
-                            Assignment
-                          </p>
-                          <p className="mt-1.5 text-sm font-semibold text-slate-800">
-                            {(() => {
-                              const owner = state.people.find(
-                                (person) => person.id === check.assignedToId,
-                              );
-                              const cover = owner?.coverPersonId
-                                ? state.people.find((person) => person.id === owner.coverPersonId)
-                                : null;
-                              return owner
-                                ? `${owner.name}${cover ? ` · Covered by ${cover.name}` : ""}`
-                                : "Unassigned";
-                            })()}
-                          </p>
-                        </div>
-                        <div className="rounded-xl border border-slate-100 bg-slate-50 p-4">
-                          <p className="text-[10px] font-semibold uppercase tracking-[0.13em] text-slate-400">
-                            Check window
-                          </p>
-                          <p className="mt-1.5 text-sm font-semibold text-slate-800">
-                            {check.windowMinutes} minute grace
-                          </p>
-                        </div>
-                      </div>
-                      <label className="block text-xs font-semibold text-slate-600">
-                        Completion note <span className="font-normal text-slate-400">Optional</span>
-                      </label>
-                      <Textarea
-                        className="mt-2 min-h-[104px] rounded-xl border-slate-200 bg-slate-50/60 p-3 text-sm focus:bg-white"
-                        value={note}
-                        onChange={(e) => setNote(e.target.value)}
-                        placeholder="Add an optional note"
-                      />
+                    <Button
+                      className="mt-4 h-14 w-full rounded-xl text-lg font-bold"
+                      onClick={() => completeCheck(check)}
+                    >
+                      <CheckCircle2 className="mr-2 size-4" />
+                      Complete check
+                    </Button>
+                    <div className="mt-3 grid gap-2 sm:grid-cols-2">
                       <Button
-                        className="mt-5 h-16 w-full rounded-2xl text-xl font-extrabold tracking-[0.08em]"
-                        onClick={() => completeCheck(check)}
-                      >
-                        <CheckCircle2 className="mr-2 size-4" />
-                        DONE
-                      </Button>
-                      <Button
-                        className="mt-3 h-12 w-full text-slate-600 hover:text-slate-900"
+                        className="h-11 text-slate-600 hover:text-slate-900"
                         variant="ghost"
                         onClick={() => reportIssue(batch)}
                       >
-                        Report Issue
+                        Report issue
                       </Button>
                       <Button
-                        className="mt-2 h-12 w-full rounded-xl"
+                        className="h-11 rounded-xl"
                         variant="outline"
                         onClick={() => {
                           setAwayPersonId(state.selectedOperatorId);
@@ -1720,25 +1737,75 @@ export function ProductionView() {
                           setConfirmUncovered(false);
                         }}
                       >
-                        I Need to Step Away
+                        I need to step away
                       </Button>
-                    </CardContent>
-                  </Card>
-                ) : (
-                  <Card>
-                    <CardContent className="p-8 text-center">
-                      <ShieldCheck className="mx-auto size-8 text-emerald-600" />
-                      <p className="mt-3 font-semibold">You’re all caught up</p>
-                      <p className="mt-1 text-sm text-muted-foreground">
-                        {state.selectedOperatorId
-                          ? "No open checks are assigned to this operator."
-                          : "No operator is available on this shift. Select an operator above to review their checks."}
-                      </p>
-                    </CardContent>
-                  </Card>
-                );
-              })()}
-            </div>
+                    </div>
+                  </CardContent>
+                </Card>
+              ) : (
+                <Card>
+                  <CardContent className="p-8 text-center">
+                    <ShieldCheck className="mx-auto size-8 text-emerald-600" />
+                    <p className="mt-3 font-semibold">You’re all caught up</p>
+                    <p className="mt-1 text-sm text-muted-foreground">
+                      {state.selectedOperatorId
+                        ? "No open checks are assigned to this operator."
+                        : "No operator is available on this shift. Select an operator above to review their checks."}
+                    </p>
+                  </CardContent>
+                </Card>
+              );
+            })()}
+            <Card className="h-fit">
+              <CardHeader className="pb-3">
+                <CardTitle className="text-base">Upcoming checks</CardTitle>
+                <p className="text-xs text-muted-foreground">Your next assigned work</p>
+              </CardHeader>
+              <CardContent className="space-y-2">
+                {state.checks
+                  .filter(
+                    (c) =>
+                      c.completedAt === null &&
+                      (c.assignedToId === state.selectedOperatorId ||
+                        state.people.find((person) => person.id === c.assignedToId)
+                          ?.coverPersonId === state.selectedOperatorId),
+                  )
+                  .sort((a, b) => a.dueAt - b.dueAt)
+                  .slice(0, 5)
+                  .map((c) => {
+                    const batch = state.batches.find((b) => b.id === c.batchId);
+                    return (
+                      <div
+                        key={c.id}
+                        className="flex items-center justify-between gap-3 rounded-lg border p-3 text-sm"
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate font-medium">
+                            {batch?.drumId ?? "Off drum"} · {batch?.id}
+                          </p>
+                          <p className="truncate text-xs text-muted-foreground">{c.label}</p>
+                        </div>
+                        <span className="shrink-0 font-mono text-xs text-slate-600">
+                          {fmt(c.dueAt)}
+                        </span>
+                      </div>
+                    );
+                  })}
+                {state.checks.every(
+                  (c) =>
+                    c.completedAt !== null ||
+                    (c.assignedToId !== state.selectedOperatorId &&
+                      state.people.find((person) => person.id === c.assignedToId)?.coverPersonId !==
+                        state.selectedOperatorId),
+                ) && <p className="text-sm text-muted-foreground">No upcoming checks assigned.</p>}
+                <div className="border-t pt-3 text-xs text-muted-foreground">
+                  Shift{" "}
+                  {state.people.find((person) => person.id === state.selectedOperatorId)?.shift ??
+                    "—"}{" "}
+                  · Current time {fmt(state.now)} PKT
+                </div>
+              </CardContent>
+            </Card>
           </div>
         </>
       )}
@@ -2432,10 +2499,12 @@ export function ProductionView() {
 
 function PageHeading({ title, sub }: { title: string; sub: string }) {
   return (
-    <div>
-      <p className="text-xs font-semibold uppercase tracking-[.14em] text-primary">Operations</p>
-      <h2 className="mt-1 text-2xl font-semibold tracking-tight">{title}</h2>
-      <p className="mt-1 text-sm text-muted-foreground">{sub}</p>
+    <div className="mb-1">
+      <p className="text-[11px] font-semibold uppercase tracking-[.12em] text-muted-foreground">
+        Operations
+      </p>
+      <h2 className="mt-0.5 text-[23px] font-semibold tracking-tight sm:text-[25px]">{title}</h2>
+      <p className="mt-1 text-[13px] text-muted-foreground">{sub}</p>
     </div>
   );
 }
@@ -2449,11 +2518,11 @@ function Metric({
   icon: typeof Clock3;
 }) {
   return (
-    <Card>
-      <CardContent className="flex items-center justify-between p-4">
+    <Card className="shadow-none">
+      <CardContent className="flex items-center justify-between p-3.5">
         <div>
           <p className="text-xs text-muted-foreground">{label}</p>
-          <p className="mt-2 text-2xl font-semibold">{value}</p>
+          <p className="mt-1.5 text-2xl font-semibold tracking-tight">{value}</p>
         </div>
         <div className="grid size-10 place-items-center rounded-lg bg-muted">
           <Icon className="size-5 text-muted-foreground" />
