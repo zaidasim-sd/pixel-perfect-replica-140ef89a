@@ -157,7 +157,7 @@ const peopleSeed: Person[] = [
   })),
   {
     id: "sup-a",
-    name: "Shift Supervisor A",
+    name: "Rashid",
     role: "Shift Supervisor",
     shift: "A",
     available: true,
@@ -168,7 +168,7 @@ const peopleSeed: Person[] = [
   },
   {
     id: "sup-b",
-    name: "Shift Supervisor B",
+    name: "Imtiaz",
     role: "Shift Supervisor",
     shift: "B",
     available: true,
@@ -394,7 +394,7 @@ export function createInitialState(): ProductionState {
     checks.push({
       id: `C-${n}-1`,
       batchId: batch.id,
-      label: "Operator check: drum rotation and sample",
+      label: "Drum rotation and sample",
       dueAt: due,
       windowMinutes: 10,
       assignedToId: batch.assignedOperatorId,
@@ -408,7 +408,7 @@ export function createInitialState(): ProductionState {
       checks.push({
         id: `C-${n}-2`,
         batchId: batch.id,
-        label: "Supervisor sign-off before unloading",
+        label: "Supervisor check before unloading",
         dueAt: due + 95 * minute,
         windowMinutes: 10,
         assignedToId: batch.assignedOperatorId,
@@ -452,7 +452,7 @@ export function createInitialState(): ProductionState {
         }
       : p,
   );
-  const overdue = checks.find((check) => check.batchId === "B-1042");
+  const overdue = checks.find((check) => check.batchId === "B-1032");
   const drums: Drum[] = Array.from({ length: 16 }, (_, i) => ({
     id: `D-${String(i + 1).padStart(2, "0")}`,
     name: `Drum ${String(i + 1).padStart(2, "0")}`,
@@ -576,16 +576,16 @@ export function migrateProductionState(saved: ProductionState): ProductionState 
   const defaults = createInitialState();
   const state = { ...defaults, ...saved, level2After: saved.level2After ?? defaults.level2After };
   const anonymizedNames: Record<string, string> = {
-    "op-1": "Operator 01",
-    "op-2": "Operator 02",
-    "op-3": "Operator 03",
-    "op-4": "Operator 04",
-    "op-5": "Operator 05",
-    "op-6": "Operator 06",
-    "op-7": "Operator 07",
-    "op-8": "Operator 08",
-    "sup-a": "Shift Supervisor A",
-    "sup-b": "Shift Supervisor B",
+    "op-1": "Asif",
+    "op-2": "Bilal",
+    "op-3": "Kamran",
+    "op-4": "Naveed",
+    "op-5": "Shahid",
+    "op-6": "Imran",
+    "op-7": "Faisal",
+    "op-8": "Waqas",
+    "sup-a": "Rashid",
+    "sup-b": "Imtiaz",
     manager: "Production Manager",
     "garment-1": "Garment Receiver A",
     "garment-2": "Garment Receiver B",
@@ -593,6 +593,12 @@ export function migrateProductionState(saved: ProductionState): ProductionState 
   state.people = state.people.map((person) => ({
     ...person,
     name: anonymizedNames[person.id] ?? person.name,
+  }));
+  state.checks = state.checks.map((check) => ({
+    ...check,
+    label: check.label.startsWith("Operator check:")
+      ? check.label.replace("Operator check: ", "")
+      : check.label,
   }));
   const drumStage = new Set<Stage>(stages.slice(0, 7));
   const occupiedDrums = new Set<string>();
@@ -625,6 +631,41 @@ export function migrateProductionState(saved: ProductionState): ProductionState 
       return batch && batch.drumId !== null && drumStage.has(batch.currentStage);
     })
     .map((check) => ({ ...check, status: statusAt(check, state.now) }));
+  for (const check of state.checks) {
+    const owner = state.people.find((person) => person.id === check.assignedToId);
+    if (
+      check.completedAt !== null ||
+      state.now < check.dueAt ||
+      owner?.available !== false ||
+      owner.coverPersonId ||
+      state.alerts.some((alert) => alert.checkId === check.id)
+    )
+      continue;
+    const batch = state.batches.find((item) => item.id === check.batchId);
+    const supervisorId = supervisorForShift(state)?.id ?? batch?.supervisorId ?? "sup-a";
+    const message = `${batch?.drumId ?? "Drum"} check overdue. ${owner.name} away, no cover.`;
+    const alert: AlertRecord = {
+      id: `AL-uncovered-${check.id}-${check.dueAt}`,
+      batchId: check.batchId,
+      checkId: check.id,
+      level: 2,
+      createdAt: check.dueAt,
+      acknowledgedAt: null,
+      acknowledgedById: null,
+      channel: "In-app",
+      recipientId: supervisorId,
+      message,
+    };
+    state.alerts.push(alert);
+    state.events.push({
+      id: `EV-${alert.id}`,
+      batchId: check.batchId,
+      timestamp: check.dueAt,
+      actorId: "system",
+      type: "Uncovered check alert",
+      message,
+    });
+  }
   const migratedBatchOwners = new Set<string>();
   for (const check of state.checks
     .filter((item) => !item.completedAt)
@@ -709,6 +750,35 @@ export function advanceState(state: ProductionState, to: number): ProductionStat
     const person = state.people.find((p) => p.id === check.assignedToId);
     const coveredBy = person?.available === false ? person.coverPersonId : null;
     const awayUncovered = person?.available === false && !coveredBy;
+    if (
+      awayUncovered &&
+      to >= check.dueAt &&
+      !alerts.some((alert) => alert.checkId === check.id && alert.level >= 2)
+    ) {
+      const batch = state.batches.find((item) => item.id === check.batchId);
+      const supervisorId = supervisorForShift(state)?.id ?? batch?.supervisorId ?? "sup-a";
+      const alert: AlertRecord = {
+        id: `AL-uncovered-${check.id}-${check.dueAt}`,
+        batchId: check.batchId,
+        checkId: check.id,
+        level: 2,
+        createdAt: check.dueAt,
+        acknowledgedAt: null,
+        acknowledgedById: null,
+        channel: "In-app",
+        recipientId: supervisorId,
+        message: `${batch?.drumId ?? "Drum"} check overdue. ${person?.name ?? "Operator"} away, no cover.`,
+      };
+      alerts.push(alert);
+      events.push({
+        id: `EV-${alert.id}`,
+        batchId: check.batchId,
+        timestamp: check.dueAt,
+        actorId: "system",
+        type: "Uncovered check alert",
+        message: alert.message,
+      });
+    }
     const specs: { level: 1 | 2 | 3; at: number; recipient: string; message: string }[] = [
       {
         level: 1,

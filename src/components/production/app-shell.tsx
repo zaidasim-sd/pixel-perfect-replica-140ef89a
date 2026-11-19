@@ -28,6 +28,7 @@ import {
   type ProductionState,
 } from "@/lib/production-flow";
 import { toast } from "sonner";
+import { ENABLE_ADVANCED_WORKSPACE } from "@/lib/demo-config";
 import {
   Dialog,
   DialogContent,
@@ -48,7 +49,7 @@ const navItems = [
 ] as const;
 
 const routeTitles: Record<string, string> = {
-  "/": "Overview",
+  "/": "Tannery Board",
   "/drums": "Drum Floor",
   "/batches": "Batches",
   "/handovers": "Handovers",
@@ -193,6 +194,12 @@ export function AppShell({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
+  useEffect(() => {
+    if (!ENABLE_ADVANCED_WORKSPACE && !["/", "/operator"].includes(location.pathname)) {
+      void navigate({ to: "/" });
+    }
+  }, [location.pathname, navigate]);
+
   if (location.pathname === "/operator") {
     const operator = operators.find((person) => person.id === state.selectedOperatorId);
     return (
@@ -204,7 +211,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               <div>
                 <p className="text-sm font-semibold">Production Flow</p>
                 <p className="text-xs text-slate-500">
-                  Operator workspace · {operator?.name ?? "Select operator"} · Shift{" "}
+                  Operator phone · {operator?.name ?? "Select operator"} · Shift{" "}
                   {operator?.shift ?? "—"}
                 </p>
               </div>
@@ -227,7 +234,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 ))}
               </select>
               <Button variant="outline" onClick={() => void navigate({ to: "/" })}>
-                Return to admin
+                Return to Tannery Board
               </Button>
             </div>
           </div>
@@ -236,6 +243,46 @@ export function AppShell({ children }: { children: ReactNode }) {
           Concept preview · Illustrative data · Not connected to factory equipment
         </div>
         <main className="mx-auto w-full max-w-[1440px] p-4 sm:p-8">{children}</main>
+      </div>
+    );
+  }
+
+  if (!ENABLE_ADVANCED_WORKSPACE) {
+    if (location.pathname !== "/") return null;
+    return (
+      <div className="min-h-screen bg-slate-50 text-slate-900">
+        <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 backdrop-blur">
+          <div className="mx-auto flex min-h-[68px] max-w-[1600px] items-center justify-between gap-4 px-4 sm:px-7">
+            <div className="flex items-center gap-3">
+              <ProductionMark />
+              <div>
+                <p className="text-sm font-semibold">Production Flow</p>
+                <p className="text-xs text-slate-500">Tannery operations</p>
+              </div>
+            </div>
+            <nav
+              aria-label="Demo screens"
+              className="flex items-center gap-1 rounded-xl bg-slate-100 p-1"
+            >
+              <Link
+                to="/"
+                className="rounded-lg bg-white px-3 py-2 text-sm font-semibold text-slate-900 shadow-sm"
+              >
+                Tannery Board
+              </Link>
+              <Link
+                to="/operator"
+                className="rounded-lg px-3 py-2 text-sm font-medium text-slate-600 hover:bg-white hover:text-slate-900"
+              >
+                Operator phone
+              </Link>
+            </nav>
+          </div>
+        </header>
+        <div className="border-b border-slate-200 bg-slate-100 px-4 py-1.5 text-center text-[11px] text-slate-600">
+          Concept preview · Illustrative data · Not connected to factory equipment
+        </div>
+        <main className="mx-auto w-full max-w-[1600px] p-4 sm:p-6">{children}</main>
       </div>
     );
   }
@@ -398,9 +445,11 @@ export function AppShell({ children }: { children: ReactNode }) {
                   className="relative"
                 >
                   <Bell />
-                  <span className="absolute right-1 top-1 grid min-w-4 place-items-center rounded-full bg-destructive px-1 text-[9px] text-destructive-foreground">
-                    {unread}
-                  </span>
+                  {unread > 0 && (
+                    <span className="absolute right-1 top-1 grid min-w-4 place-items-center rounded-full bg-destructive px-1 text-[9px] text-destructive-foreground">
+                      {unread}
+                    </span>
+                  )}
                 </Button>
                 {notificationsOpen && (
                   <div className="absolute right-0 top-11 z-40 w-[min(360px,calc(100vw-24px))] rounded-md border border-border bg-card shadow-xl">

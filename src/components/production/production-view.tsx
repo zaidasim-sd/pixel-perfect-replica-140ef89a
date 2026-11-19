@@ -12,6 +12,8 @@ import {
   Clock3,
   Drum,
   PackageCheck,
+  Play,
+  MessageCircle,
   Search,
   ShieldCheck,
   Users,
@@ -51,6 +53,8 @@ import {
 } from "@/components/ui/dialog";
 import {
   insightHistory,
+  advanceState,
+  createInitialState,
   overdueByHour,
   responsibleOperatorId,
   reassignCheckState,
@@ -62,8 +66,10 @@ import {
   type Batch,
   type Check,
   type CheckStatus,
+  type ProductionState,
 } from "@/lib/production-flow";
 import { PRODUCTION_STORAGE_KEY, useProduction } from "@/lib/production-state";
+import { ENABLE_ADVANCED_WORKSPACE } from "@/lib/demo-config";
 
 const cx = (...v: (string | false | undefined)[]) => v.filter(Boolean).join(" ");
 const fmt = (n: number) =>
@@ -96,8 +102,61 @@ const statusText: Record<CheckStatus, string> = {
   missed: "Missed",
 };
 
+const demoCheckId = "C-37-1";
+function createPitchState(now: number, covered: boolean): ProductionState {
+  const next = createInitialState();
+  next.now = now;
+  next.playing = false;
+  next.selectedOperatorId = covered ? "op-3" : "op-2";
+  next.alerts = [];
+  next.checks = next.checks.map((check) =>
+    check.id === demoCheckId
+      ? {
+          ...check,
+          assignedToId: "op-2",
+          dueAt: now + 10 * 60_000,
+          status: "upcoming",
+          completedAt: null,
+          completedById: null,
+        }
+      : check.completedAt
+        ? check
+        : { ...check, dueAt: now + 90 * 60_000, status: "upcoming" },
+  );
+  next.batches = next.batches.map((batch) =>
+    batch.id === "B-1037" ? { ...batch, assignedOperatorId: "op-2", drumId: "D-07" } : batch,
+  );
+  next.people = next.people.map((person) =>
+    person.id === "op-2"
+      ? {
+          ...person,
+          available: false,
+          awayReason: "Prayer",
+          awaySince: now,
+          coverPersonId: covered ? "op-3" : null,
+        }
+      : person,
+  );
+  if (covered) {
+    next.alerts.push({
+      id: `AL-${demoCheckId}-cover-${now}`,
+      batchId: "B-1037",
+      checkId: demoCheckId,
+      level: 1,
+      createdAt: now,
+      acknowledgedAt: null,
+      acknowledgedById: null,
+      channel: "WhatsApp (simulated)",
+      recipientId: "op-3",
+      message: "D-07 check due in 10 minutes. Kamran, you are covering Bilal.",
+    });
+  }
+  return next;
+}
+
 export function ProductionView() {
   const { state, update, reset, step } = useProduction();
+  const [demoPhase, setDemoPhase] = useState(0);
   const location = useLocation();
   const navigate = useNavigate();
   const pathname = location.pathname;
@@ -354,20 +413,24 @@ export function ProductionView() {
       );
       const supervisor = supervisorForShift(s);
       const message = "Responsible operator unavailable — no cover assigned";
-      const newAlerts = coverId
-        ? []
-        : assignedChecks.map((check) => ({
-            id: `AL-away-${personId}-${check.id}-${s.now}`,
-            batchId: check.batchId,
-            checkId: check.id,
-            level: 2 as const,
-            createdAt: s.now,
-            acknowledgedAt: null,
-            acknowledgedById: null,
-            channel: "In-app" as const,
-            recipientId: supervisor?.id ?? "sup-a",
-            message,
-          }));
+      const newAlerts = assignedChecks.map((check) => {
+        const drumId = s.batches.find((batch) => batch.id === check.batchId)?.drumId ?? "Drum";
+        return {
+          id: `AL-away-${personId}-${check.id}-${s.now}`,
+          batchId: check.batchId,
+          checkId: check.id,
+          level: (coverId ? 1 : 2) as 1 | 2,
+          createdAt: s.now,
+          acknowledgedAt: null,
+          acknowledgedById: null,
+          channel: (coverId ? "WhatsApp (simulated)" : "In-app") as
+            "WhatsApp (simulated)" | "In-app",
+          recipientId: coverId ?? supervisor?.id ?? "sup-a",
+          message: coverId
+            ? `${drumId} check due at ${fmt(check.dueAt)}. ${s.people.find((item) => item.id === coverId)?.name ?? "Cover operator"}, you are covering ${person.name}.`
+            : message,
+        };
+      });
       return {
         ...s,
         people: s.people.map((p) =>
@@ -396,6 +459,14 @@ export function ProductionView() {
         alerts: [...s.alerts, ...newAlerts],
         events: [
           ...s.events,
+          ...newAlerts.map((alert) => ({
+            id: `EV-${alert.id}`,
+            batchId: alert.batchId,
+            timestamp: alert.createdAt,
+            actorId: "system",
+            type: coverId ? "Cover operator notified" : "Supervisor notified",
+            message: alert.message,
+          })),
           {
             id: `EV-away-${personId}-${s.now}`,
             batchId: assignedChecks[0]?.batchId ?? "B-1031",
@@ -512,9 +583,346 @@ export function ProductionView() {
     ? state.checks.filter((check) => check.assignedToId === awayPersonId && !check.completedAt)
     : [];
 
+  useEffect(() => {
+    if (demoPhase < 1 || demoPhase > 5) return;
+    const delay = 9_000;
+    const timer = window.setTimeout(() => {
+      if (demoPhase === 1) {
+        update((current) => {
+          const target = current.checks.find((check) => check.id === demoCheckId);
+          return target ? advanceState(current, target.dueAt + 5 * 60_000) : current;
+        });
+      } else if (demoPhase === 2) {
+        update((current) => reassignCheckState(current, demoCheckId, "op-3", "sup-a"));
+      } else if (demoPhase === 3) {
+        update((current) => {
+          const target = current.checks.find((check) => check.id === demoCheckId);
+          if (!target) return current;
+          const completedAt = current.now;
+          return {
+            ...current,
+            checks: current.checks.map((check) =>
+              check.id === demoCheckId
+                ? { ...check, completedAt, completedById: "op-3", status: "done", note: "" }
+                : check,
+            ),
+            alerts: current.alerts.map((alert) =>
+              alert.checkId === demoCheckId
+                ? {
+                    ...alert,
+                    acknowledgedAt: alert.acknowledgedAt ?? completedAt,
+                    acknowledgedById: "sup-a",
+                  }
+                : alert,
+            ),
+            events: [
+              ...current.events,
+              {
+                id: `EV-demo-complete-uncovered-${completedAt}`,
+                batchId: "B-1037",
+                timestamp: completedAt,
+                actorId: "op-3",
+                type: "Check completed",
+                message: "Kamran completed the D-07 check.",
+              },
+            ],
+          };
+        });
+      } else if (demoPhase === 4) {
+        update((current) => createPitchState(current.now, true));
+      } else if (demoPhase === 5) {
+        update((current) => {
+          const target = current.checks.find((check) => check.id === demoCheckId);
+          if (!target) return current;
+          const nearDue = advanceState(current, target.dueAt - 60_000);
+          return {
+            ...nearDue,
+            now: target.dueAt - 30_000,
+            checks: nearDue.checks.map((check) =>
+              check.id === demoCheckId
+                ? {
+                    ...check,
+                    completedAt: target.dueAt - 30_000,
+                    completedById: "op-3",
+                    status: "done",
+                  }
+                : check,
+            ),
+            alerts: nearDue.alerts.map((alert) =>
+              alert.checkId === demoCheckId
+                ? {
+                    ...alert,
+                    acknowledgedAt: alert.acknowledgedAt ?? target.dueAt - 30_000,
+                    acknowledgedById: "sup-a",
+                  }
+                : alert,
+            ),
+            events: [
+              ...nearDue.events,
+              {
+                id: `EV-demo-complete-covered-${target.dueAt}`,
+                batchId: "B-1037",
+                timestamp: target.dueAt - 30_000,
+                actorId: "op-3",
+                type: "Check completed",
+                message: "Kamran completed the covered D-07 check before it was due.",
+              },
+            ],
+          };
+        });
+      }
+      setDemoPhase((phase) => phase + 1);
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [demoPhase, update]);
+
+  const playDemo = () => {
+    update((current) => createPitchState(current.now, false));
+    setDemoPhase(1);
+  };
+
   return (
     <div className={cx("space-y-5", view === "operator" && "mx-auto max-w-6xl")}>
-      {view === "overview" && (
+      {view === "overview" && !ENABLE_ADVANCED_WORKSPACE && (
+        <>
+          <div className="flex flex-wrap items-end justify-between gap-4">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-[.12em] text-primary">
+                {fmt(state.now)} PKT · Shift {shiftAt(state.now) ?? "—"}
+              </p>
+              <h1 className="mt-1 text-2xl font-semibold tracking-tight sm:text-3xl">
+                Tannery Board
+              </h1>
+              <p className="mt-1 text-sm text-muted-foreground">
+                Every drum, its next check, and the person responsible.
+              </p>
+            </div>
+            <Button
+              onClick={playDemo}
+              disabled={demoPhase >= 1 && demoPhase <= 5}
+              className="h-11 px-5"
+            >
+              <Play className="mr-2 size-4" />
+              {demoPhase >= 1 && demoPhase <= 5
+                ? "Demo playing"
+                : demoPhase === 6
+                  ? "Play demo again"
+                  : "Play demo"}
+            </Button>
+          </div>
+
+          {demoPhase > 0 && (
+            <div
+              className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm shadow-sm"
+              aria-live="polite"
+            >
+              <span className="mr-2 inline-block size-2 rounded-full bg-primary align-middle" />
+              {demoPhase === 1 &&
+                "Bilal steps away for prayer. No cover is chosen; D-07 is due in 10 minutes."}
+              {demoPhase === 2 &&
+                "D-07 is 5 minutes overdue. Rashid has been alerted because no cover was assigned."}
+              {demoPhase === 3 && "Rashid reassigns D-07 to Kamran."}
+              {demoPhase === 4 && "Kamran completes the overdue check. D-07 is clear."}
+              {demoPhase === 5 &&
+                "Same situation with cover: Bilal chooses Kamran before stepping away. Kamran is alerted in time and D-07 stays green."}
+              {demoPhase === 6 &&
+                "Kamran completes the check before it is due. The drum stays on schedule."}
+            </div>
+          )}
+
+          {demoPhase === 2 && (
+            <div
+              className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
+              role="alert"
+            >
+              <div className="max-w-sm">
+                <p className="text-sm font-semibold">Supervisor notified · Rashid</p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  An uncovered overdue check sends an in-app alert for review.
+                </p>
+              </div>
+              <div className="w-full max-w-[270px] rounded-[1.65rem] border-[5px] border-slate-800 bg-slate-100 p-2.5 shadow-md">
+                <div className="mx-auto mb-2 h-1 w-10 rounded-full bg-slate-400" />
+                <div className="rounded-xl bg-white p-3 text-sm shadow-sm">
+                  <div className="flex items-center gap-1.5 text-[10px] font-semibold text-emerald-800">
+                    <MessageCircle className="size-3" /> Production Flow{" "}
+                    <span className="ml-auto font-normal text-slate-400">Now</span>
+                  </div>
+                  <p className="mt-2 leading-5 text-slate-800">
+                    “D-07 check overdue. Bilal away, no cover.”
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <BoardMetric
+              label="Due soon"
+              value={
+                state.checks.filter(
+                  (check) =>
+                    check.completedAt === null &&
+                    check.dueAt >= state.now &&
+                    check.dueAt <= state.now + 30 * 60_000,
+                ).length
+              }
+              tone="amber"
+            />
+            <BoardMetric
+              label="Overdue"
+              value={
+                state.checks.filter(
+                  (check) => check.completedAt === null && check.dueAt <= state.now,
+                ).length
+              }
+              tone="red"
+            />
+            <BoardMetric label="Waiting for garment" value={waiting.length} tone="blue" />
+          </div>
+
+          <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_300px]">
+            <section>
+              <div className="mb-3 flex items-center justify-between">
+                <h2 className="text-base font-semibold">
+                  Active drums{" "}
+                  <span className="ml-1 text-sm font-normal text-muted-foreground">
+                    · 8 running
+                  </span>
+                </h2>
+                <Link to="/operator" className="text-sm font-medium text-primary hover:underline">
+                  Open operator phone →
+                </Link>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                {state.drums
+                  .filter((drum) => drum.status === "running")
+                  .slice(0, 8)
+                  .map((drum) => {
+                    const batch = state.batches.find((item) => item.id === drum.currentBatchId);
+                    const check = batch ? checksFor(batch.id)[0] : undefined;
+                    const owner = batch
+                      ? state.people.find(
+                          (person) => person.id === responsibleOperatorId(state, batch.id),
+                        )
+                      : undefined;
+                    const cover =
+                      owner?.available === false && owner.coverPersonId
+                        ? state.people.find((person) => person.id === owner.coverPersonId)
+                        : undefined;
+                    const actualStatus = check ? getStatus(check) : "done";
+                    const status = cover && actualStatus !== "overdue" ? "upcoming" : actualStatus;
+                    const statusStyle =
+                      status === "overdue"
+                        ? "border-red-200 bg-red-50"
+                        : status === "due_soon"
+                          ? "border-amber-200 bg-amber-50"
+                          : "border-emerald-200 bg-emerald-50/70";
+                    const dotStyle =
+                      status === "overdue"
+                        ? "bg-red-500"
+                        : status === "due_soon"
+                          ? "bg-amber-500"
+                          : "bg-emerald-500";
+                    return (
+                      <button
+                        key={drum.id}
+                        onClick={() => setSelectedDrumId(drum.id)}
+                        className={cx(
+                          "min-h-[170px] rounded-xl border p-4 text-left transition-shadow hover:shadow-md",
+                          statusStyle,
+                        )}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-lg font-bold tracking-tight">{drum.id}</span>
+                          <span className="flex items-center gap-1.5 text-xs font-semibold">
+                            <i className={cx("size-2.5 rounded-full", dotStyle)} />
+                            {cover
+                              ? "Covered"
+                              : status === "due_soon"
+                                ? "Due soon"
+                                : status === "overdue"
+                                  ? "Overdue"
+                                  : check
+                                    ? "On schedule"
+                                    : "Check done"}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-sm font-semibold">
+                          {owner?.name ?? "Unassigned"}
+                          {cover ? (
+                            <span className="font-normal text-slate-600">
+                              {" "}
+                              · {cover.name} covering
+                            </span>
+                          ) : null}
+                        </p>
+                        <p className="mt-0.5 text-xs text-slate-600">
+                          {batch?.id ?? "No batch"} · {simpleStage(batch?.currentStage ?? "")}
+                        </p>
+                        <p className="mt-4 font-mono text-2xl font-semibold tracking-tight tabular-nums">
+                          {check ? countdown(check.dueAt, state.now) : "Complete"}
+                        </p>
+                        <p className="mt-1 text-xs text-slate-600">
+                          {check ? `Next check · ${fmt(check.dueAt)}` : "No open check"}
+                        </p>
+                      </button>
+                    );
+                  })}
+              </div>
+              {state.drums.some(
+                (drum) => drum.status === "idle" || drum.status === "maintenance",
+              ) && (
+                <p className="mt-3 rounded-lg bg-slate-100 px-3 py-2 text-xs text-slate-600">
+                  Other drums: {state.drums.filter((drum) => drum.status === "idle").length} idle ·{" "}
+                  {state.drums.filter((drum) => drum.status === "maintenance").length} in
+                  maintenance
+                </p>
+              )}
+            </section>
+
+            <aside className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+              <div className="mb-3 flex items-center justify-between">
+                <h2 className="text-sm font-semibold">Waiting for garment</h2>
+                <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold">
+                  {waiting.length}
+                </span>
+              </div>
+              <div className="divide-y divide-slate-100">
+                {waiting.map((handover) => {
+                  const batch = state.batches.find((item) => item.id === handover.batchId);
+                  const waitMinutes = Math.max(
+                    0,
+                    Math.floor((state.now - handover.requestedAt) / 60_000),
+                  );
+                  const tone =
+                    waitMinutes >= state.redWait
+                      ? "text-red-700"
+                      : waitMinutes >= state.amberWait
+                        ? "text-amber-700"
+                        : "text-slate-600";
+                  return (
+                    <div key={handover.id} className="py-3 first:pt-0 last:pb-0">
+                      <p className="text-sm font-semibold">{handover.batchId}</p>
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        {batch?.pieces ?? 0} pieces · {batch?.hideType ?? "Leather"}
+                      </p>
+                      <p className={cx("mt-1.5 text-xs font-medium", tone)}>
+                        Waiting {duration(state.now - handover.requestedAt)}
+                      </p>
+                    </div>
+                  );
+                })}
+                {waiting.length === 0 && (
+                  <p className="py-3 text-sm text-slate-500">No batches waiting for garment.</p>
+                )}
+              </div>
+            </aside>
+          </div>
+        </>
+      )}
+
+      {view === "overview" && ENABLE_ADVANCED_WORKSPACE && (
         <>
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div>
@@ -694,7 +1102,10 @@ export function ProductionView() {
                         <span className="mt-1.5 size-2 shrink-0 rounded-full bg-primary/70" />
                         <div className="min-w-0 flex-1">
                           <p className="text-xs leading-5">
-                            <span className="font-semibold">{e.batchId}</span> · {e.message}
+                            <span className="font-semibold">{e.batchId}</span> ·{" "}
+                            {e.message.startsWith(`${e.batchId} `)
+                              ? e.message.slice(e.batchId.length + 1)
+                              : e.message}
                           </p>
                           <p className="mt-0.5 text-[11px] text-muted-foreground">
                             {e.type} · {duration(state.now - e.timestamp)} ago
@@ -986,7 +1397,7 @@ export function ProductionView() {
             <Metric label="Waiting" value={waiting.length} icon={Clock3} />
             <Metric
               label="Average wait today"
-              value={averageAcceptedWait === null ? "—" : `${averageAcceptedWait}m`}
+              value={`${averageAcceptedWait ?? (waiting.length ? Math.round(waiting.reduce((sum, item) => sum + state.now - item.requestedAt, 0) / waiting.length / 60_000) : 0)}m`}
               icon={CheckCircle2}
             />
             <Metric
@@ -1248,9 +1659,7 @@ export function ProductionView() {
                       <span className="font-mono text-xs">
                         {fmt(check.dueAt)} · {duration(check.dueAt - state.now)}
                       </span>
-                      <Badge className={statusClass[getStatus(check)]}>
-                        {statusText[getStatus(check)]}
-                      </Badge>
+                      <Badge className="bg-amber-50 text-amber-800">No cover assigned</Badge>
                     </div>
                   );
                 })}
@@ -1614,7 +2023,7 @@ export function ProductionView() {
       {view === "operator" && (
         <>
           <PageHeading
-            title="Operator View"
+            title="Operator phone"
             sub="Your assigned check, clear context, and a fast completion flow."
           />
           <div className="grid gap-5 lg:grid-cols-[minmax(0,1.4fr)_minmax(300px,0.8fr)]">
@@ -1631,6 +2040,12 @@ export function ProductionView() {
                 })
                 .sort((a, b) => a.dueAt - b.dueAt)[0];
               const batch = check ? state.batches.find((b) => b.id === check.batchId) : null;
+              const taskOwner = check
+                ? state.people.find((person) => person.id === check.assignedToId)
+                : null;
+              const coverOperator = taskOwner?.coverPersonId
+                ? state.people.find((person) => person.id === taskOwner.coverPersonId)
+                : null;
               return check && batch ? (
                 <Card className="overflow-hidden border-slate-200 bg-white shadow-sm">
                   <div
@@ -1644,6 +2059,23 @@ export function ProductionView() {
                     )}
                   />
                   <CardContent className="p-5 sm:p-6">
+                    <div
+                      className="mb-4 rounded-2xl border border-emerald-200 bg-[#e9f7ee] p-3.5"
+                      role="status"
+                    >
+                      <div className="flex items-center gap-2 text-[10px] font-semibold text-emerald-900">
+                        <MessageCircle className="size-3.5" /> Production Flow
+                        <span className="ml-auto font-normal text-emerald-800">now</span>
+                      </div>
+                      <p className="mt-2 text-sm font-medium text-emerald-950">
+                        {coverOperator
+                          ? `${coverOperator.name}, you are covering ${taskOwner?.name} on ${batch.drumId}.`
+                          : `${batch.drumId ?? "Your drum"} needs a rotation and sample check.`}
+                      </p>
+                      <p className="mt-1 text-xs text-emerald-800">
+                        Complete by {fmt(check.dueAt)} PKT.
+                      </p>
+                    </div>
                     <div className="flex items-start justify-between gap-4">
                       <Badge className={statusClass[getStatus(check)]}>
                         {statusText[getStatus(check)]}
@@ -1669,11 +2101,12 @@ export function ProductionView() {
                         </span>
                       </div>
                     </div>
-                    <h3 className="mt-6 text-2xl font-semibold tracking-[-0.035em] text-slate-900">
+                    <h3 className="mt-4 text-2xl font-semibold tracking-[-0.035em] text-slate-900">
                       {check.label}
                     </h3>
                     <p className="mt-2 text-sm text-slate-500">
-                      Batch {batch.id} · {batch.drumId ?? "Off drum"} · {batch.currentStage}
+                      Batch {batch.id} · {batch.drumId ?? "Off drum"} ·{" "}
+                      {simpleStage(batch.currentStage)}
                     </p>
                     <div className="my-5 grid gap-3 sm:grid-cols-2">
                       <div className="rounded-xl border border-slate-100 bg-slate-50 p-4">
@@ -1696,10 +2129,10 @@ export function ProductionView() {
                       </div>
                       <div className="rounded-xl border border-slate-100 bg-slate-50 p-4">
                         <p className="text-[10px] font-semibold uppercase tracking-[0.13em] text-slate-400">
-                          Check window
+                          Production stage
                         </p>
                         <p className="mt-1.5 text-sm font-semibold text-slate-800">
-                          {check.windowMinutes} minute grace
+                          {simpleStage(batch.currentStage)}
                         </p>
                       </div>
                     </div>
@@ -2104,13 +2537,21 @@ export function ProductionView() {
                 </select>
               </label>
               <label className="block text-sm">
-                Cover operator (optional)
+                Choose a cover operator
                 <select
                   className="modern-select mt-2 h-10 w-full rounded-xl border bg-background px-3 pr-8"
                   value={coverPersonId}
-                  onChange={(event) => setCoverPersonId(event.target.value)}
+                  onChange={(event) => {
+                    const coverId = event.target.value;
+                    setCoverPersonId(coverId);
+                    if (awayPersonId && coverId) {
+                      assignCover(awayPersonId, coverId, awayReason);
+                      setCoverPersonId("");
+                      setAwayPersonId(null);
+                    }
+                  }}
                 >
-                  <option value="">No cover</option>
+                  <option value="">Select a colleague — assigning cover</option>
                   {state.people
                     .filter(
                       (person) =>
@@ -2529,5 +2970,47 @@ function Metric({
         </div>
       </CardContent>
     </Card>
+  );
+}
+
+function simpleStage(stage: string) {
+  if (
+    [
+      "Soaking",
+      "Liming",
+      "Deliming & Bating",
+      "Pickling",
+      "Tanning",
+      "Retanning & Dyeing",
+      "Fatliquoring",
+    ].includes(stage)
+  )
+    return stage === "Tanning" ? "Tanning" : "Wet processing";
+  if (["Drying", "Finishing"].includes(stage)) return "Drying & finishing";
+  if (stage === "Quality Control") return "Quality check";
+  if (stage === "Ready for Handover") return "Waiting for garment";
+  if (stage === "Handed Over") return "Handed over";
+  return stage || "In production";
+}
+
+function BoardMetric({
+  label,
+  value,
+  tone,
+}: {
+  label: string;
+  value: number;
+  tone: "amber" | "red" | "blue";
+}) {
+  const colors = {
+    amber: "border-amber-200 bg-amber-50 text-amber-900",
+    red: "border-red-200 bg-red-50 text-red-900",
+    blue: "border-sky-200 bg-sky-50 text-sky-900",
+  };
+  return (
+    <div className={cx("rounded-xl border px-4 py-3", colors[tone])}>
+      <p className="text-xs font-medium opacity-80">{label}</p>
+      <p className="mt-1 text-2xl font-semibold tabular-nums">{value}</p>
+    </div>
   );
 }
