@@ -205,7 +205,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     return (
       <div className="min-h-screen bg-slate-50 text-slate-900">
         <header className="border-b border-slate-200 bg-white">
-          <div className="mx-auto flex min-h-16 max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-8">
+          <div className="mx-auto flex max-w-[1440px] flex-col items-stretch justify-between gap-3 px-3 py-3 sm:min-h-16 sm:flex-row sm:items-center sm:px-8">
             <div className="flex items-center gap-3">
               <ProductionMark />
               <div>
@@ -225,7 +225,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 aria-label="Select operator"
                 value={state.selectedOperatorId}
                 onChange={(e) => update((s) => ({ ...s, selectedOperatorId: e.target.value }))}
-                className="modern-select h-10 rounded-lg border bg-white px-3 pr-8 text-sm font-medium"
+                className="modern-select h-10 min-w-0 flex-1 rounded-lg border bg-white px-3 pr-8 text-sm font-medium sm:flex-none"
               >
                 {operators.map((person) => (
                   <option key={person.id} value={person.id}>
@@ -233,16 +233,20 @@ export function AppShell({ children }: { children: ReactNode }) {
                   </option>
                 ))}
               </select>
-              <Button variant="outline" onClick={() => void navigate({ to: "/" })}>
+              <Button
+                className="h-10 shrink-0 px-2.5 text-xs sm:px-4 sm:text-sm"
+                variant="outline"
+                onClick={() => void navigate({ to: "/" })}
+              >
                 Return to Tannery Board
               </Button>
             </div>
           </div>
         </header>
-        <div className="border-b border-slate-200 bg-slate-100 px-4 py-1.5 text-center text-[11px] text-slate-600">
+        <div className="border-b border-slate-200 bg-slate-100 px-3 py-1.5 text-center text-[10px] leading-4 text-slate-600 sm:px-4 sm:text-[11px]">
           Concept preview · Illustrative data · Not connected to factory equipment
         </div>
-        <main className="mx-auto w-full max-w-[1440px] p-4 sm:p-8">{children}</main>
+        <main className="mx-auto w-full max-w-[1440px] p-3 sm:p-8">{children}</main>
       </div>
     );
   }
@@ -252,8 +256,8 @@ export function AppShell({ children }: { children: ReactNode }) {
     return (
       <div className="min-h-screen bg-slate-50 text-slate-900">
         <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 backdrop-blur">
-          <div className="mx-auto flex min-h-[68px] max-w-[1600px] items-center justify-between gap-4 px-4 sm:px-7">
-            <div className="flex items-center gap-3">
+          <div className="mx-auto flex min-h-[68px] max-w-[1600px] flex-col items-stretch justify-center gap-2 px-3 py-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:px-7 sm:py-0">
+            <div className="flex items-center gap-2.5 sm:gap-3">
               <ProductionMark />
               <div>
                 <p className="text-sm font-semibold">Production Flow</p>
@@ -262,24 +266,24 @@ export function AppShell({ children }: { children: ReactNode }) {
             </div>
             <nav
               aria-label="Demo screens"
-              className="flex items-center gap-1 rounded-xl bg-slate-100 p-1"
+              className="flex w-full items-center gap-1 rounded-xl bg-slate-100 p-1 sm:w-auto"
             >
               <Link
                 to="/"
-                className="rounded-lg bg-white px-3 py-2 text-sm font-semibold text-slate-900 shadow-sm"
+                className="flex min-h-10 flex-1 items-center justify-center rounded-lg bg-white px-3 py-2 text-xs font-semibold text-slate-900 shadow-sm sm:flex-none sm:text-sm"
               >
                 Tannery Board
               </Link>
               <Link
                 to="/operator"
-                className="rounded-lg px-3 py-2 text-sm font-medium text-slate-600 hover:bg-white hover:text-slate-900"
+                className="flex min-h-10 flex-1 items-center justify-center rounded-lg px-3 py-2 text-xs font-medium text-slate-600 hover:bg-white hover:text-slate-900 sm:flex-none sm:text-sm"
               >
                 Operator phone
               </Link>
             </nav>
           </div>
         </header>
-        <div className="border-b border-slate-200 bg-slate-100 px-4 py-1.5 text-center text-[11px] text-slate-600">
+        <div className="border-b border-slate-200 bg-slate-100 px-3 py-1.5 text-center text-[10px] leading-4 text-slate-600 sm:px-4 sm:text-[11px]">
           Concept preview · Illustrative data · Not connected to factory equipment
         </div>
         <main className="mx-auto w-full max-w-[1600px] p-4 sm:p-6">{children}</main>

@@ -682,7 +682,7 @@ export function ProductionView() {
   };
 
   return (
-    <div className={cx("space-y-5", view === "operator" && "mx-auto max-w-6xl")}>
+    <div className={cx("space-y-4 sm:space-y-5", view === "operator" && "mx-auto max-w-6xl")}>
       {view === "overview" && !ENABLE_ADVANCED_WORKSPACE && (
         <>
           <div className="flex flex-wrap items-end justify-between gap-4">
@@ -700,7 +700,7 @@ export function ProductionView() {
             <Button
               onClick={playDemo}
               disabled={demoPhase >= 1 && demoPhase <= 5}
-              className="h-11 px-5"
+              className="h-11 w-full justify-center px-5 sm:w-auto"
             >
               <Play className="mr-2 size-4" />
               {demoPhase >= 1 && demoPhase <= 5
@@ -756,7 +756,7 @@ export function ProductionView() {
             </div>
           )}
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="grid grid-cols-3 gap-2 sm:gap-3">
             <BoardMetric
               label="Due soon"
               value={
@@ -794,7 +794,7 @@ export function ProductionView() {
                   Open operator phone →
                 </Link>
               </div>
-              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              <div className="grid grid-cols-2 gap-2.5 sm:gap-3 xl:grid-cols-4">
                 {state.drums
                   .filter((drum) => drum.status === "running")
                   .slice(0, 8)
@@ -829,7 +829,7 @@ export function ProductionView() {
                         key={drum.id}
                         onClick={() => setSelectedDrumId(drum.id)}
                         className={cx(
-                          "min-h-[170px] rounded-xl border p-4 text-left transition-shadow hover:shadow-md",
+                          "min-h-[138px] rounded-xl border p-3 text-left transition-shadow hover:shadow-md sm:min-h-[170px] sm:p-4",
                           statusStyle,
                         )}
                       >
@@ -848,7 +848,7 @@ export function ProductionView() {
                                     : "Check done"}
                           </span>
                         </div>
-                        <p className="mt-1 text-sm font-semibold">
+                        <p className="mt-1 truncate text-[13px] font-semibold sm:text-sm">
                           {owner?.name ?? "Unassigned"}
                           {cover ? (
                             <span className="font-normal text-slate-600">
@@ -857,13 +857,13 @@ export function ProductionView() {
                             </span>
                           ) : null}
                         </p>
-                        <p className="mt-0.5 text-xs text-slate-600">
+                        <p className="mt-0.5 truncate text-[10px] text-slate-600 sm:text-xs">
                           {batch?.id ?? "No batch"} · {simpleStage(batch?.currentStage ?? "")}
                         </p>
-                        <p className="mt-4 font-mono text-2xl font-semibold tracking-tight tabular-nums">
+                        <p className="mt-3 font-mono text-[17px] font-semibold tracking-tight tabular-nums sm:mt-4 sm:text-2xl">
                           {check ? countdown(check.dueAt, state.now) : "Complete"}
                         </p>
-                        <p className="mt-1 text-xs text-slate-600">
+                        <p className="mt-0.5 text-[10px] text-slate-600 sm:mt-1 sm:text-xs">
                           {check ? `Next check · ${fmt(check.dueAt)}` : "No open check"}
                         </p>
                       </button>
@@ -3008,9 +3008,9 @@ function BoardMetric({
     blue: "border-sky-200 bg-sky-50 text-sky-900",
   };
   return (
-    <div className={cx("rounded-xl border px-4 py-3", colors[tone])}>
-      <p className="text-xs font-medium opacity-80">{label}</p>
-      <p className="mt-1 text-2xl font-semibold tabular-nums">{value}</p>
+    <div className={cx("min-w-0 rounded-xl border px-2.5 py-2.5 sm:px-4 sm:py-3", colors[tone])}>
+      <p className="text-[10px] font-medium leading-4 opacity-80 sm:text-xs">{label}</p>
+      <p className="mt-0.5 text-xl font-semibold tabular-nums sm:mt-1 sm:text-2xl">{value}</p>
     </div>
   );
 }
