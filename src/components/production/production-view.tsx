@@ -756,7 +756,7 @@ export function ProductionView() {
             </div>
           )}
 
-          <div className="grid grid-cols-3 divide-x overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+          <div className="grid grid-cols-3 gap-2 sm:flex sm:flex-wrap sm:gap-3">
             <BoardMetric
               label="Due soon"
               value={
@@ -814,10 +814,10 @@ export function ProductionView() {
                     const status = cover && actualStatus !== "overdue" ? "upcoming" : actualStatus;
                     const statusStyle =
                       status === "overdue"
-                        ? "border-red-200 bg-red-50"
+                        ? "border-red-200 bg-white"
                         : status === "due_soon"
-                          ? "border-amber-200 bg-amber-50"
-                          : "border-emerald-200 bg-emerald-50/70";
+                          ? "border-amber-200 bg-white"
+                          : "border-slate-200 bg-white";
                     const dotStyle =
                       status === "overdue"
                         ? "bg-red-500"
@@ -829,7 +829,7 @@ export function ProductionView() {
                         key={drum.id}
                         onClick={() => setSelectedDrumId(drum.id)}
                         className={cx(
-                          "min-h-[138px] rounded-xl border p-3 text-left transition-shadow hover:shadow-md sm:min-h-[170px] sm:p-4",
+                          "min-h-[132px] rounded-xl border p-3 text-left transition-shadow hover:border-slate-300 hover:shadow-md sm:min-h-[156px] sm:p-3.5",
                           statusStyle,
                         )}
                       >
@@ -860,7 +860,16 @@ export function ProductionView() {
                         <p className="mt-0.5 truncate text-[10px] text-slate-600 sm:text-xs">
                           {batch?.id ?? "No batch"} · {simpleStage(batch?.currentStage ?? "")}
                         </p>
-                        <p className="mt-3 font-mono text-[17px] font-semibold tracking-tight tabular-nums sm:mt-4 sm:text-2xl">
+                        <p
+                          className={cx(
+                            "mt-3 font-mono text-[17px] font-semibold tracking-tight tabular-nums sm:text-2xl",
+                            status === "overdue"
+                              ? "text-red-700"
+                              : status === "due_soon"
+                                ? "text-amber-700"
+                                : "text-slate-900",
+                          )}
+                        >
                           {check ? countdown(check.dueAt, state.now) : "Complete"}
                         </p>
                         <p className="mt-0.5 text-[10px] text-slate-600 sm:mt-1 sm:text-xs">
@@ -3019,15 +3028,32 @@ function BoardMetric({
   tone: "amber" | "red" | "blue";
 }) {
   const colors = {
-    amber: "bg-amber-500 text-amber-800",
-    red: "bg-red-500 text-red-800",
-    blue: "bg-sky-500 text-sky-800",
+    amber: {
+      dot: "bg-amber-500",
+      card: "border-amber-200 bg-amber-50/70",
+      number: "text-amber-800",
+    },
+    red: {
+      dot: "bg-red-500",
+      card: "border-red-200 bg-red-50/70",
+      number: "text-red-800",
+    },
+    blue: {
+      dot: "bg-sky-500",
+      card: "border-sky-200 bg-sky-50/70",
+      number: "text-sky-800",
+    },
   };
   return (
-    <div className="flex min-h-14 min-w-0 items-center justify-between gap-1.5 px-2.5 py-2 sm:px-4">
+    <div
+      className={cx(
+        "flex min-h-12 min-w-0 items-center justify-between gap-1 rounded-lg border px-2 py-2 sm:min-h-14 sm:w-[190px] sm:px-3",
+        colors[tone].card,
+      )}
+    >
       <div className="min-w-0">
         <span className="flex items-center gap-1.5">
-          <i className={cx("size-1.5 shrink-0 rounded-full", colors[tone].split(" ")[0])} />
+          <i className={cx("size-1.5 shrink-0 rounded-full", colors[tone].dot)} />
           <span className="text-[10px] font-medium leading-4 text-slate-600 sm:text-xs">
             {label === "Waiting for garment" ? (
               <>
@@ -3040,9 +3066,7 @@ function BoardMetric({
           </span>
         </span>
       </div>
-      <span
-        className={cx("text-xl font-semibold tabular-nums sm:text-2xl", colors[tone].split(" ")[1])}
-      >
+      <span className={cx("text-xl font-semibold tabular-nums sm:text-2xl", colors[tone].number)}>
         {value}
       </span>
     </div>
