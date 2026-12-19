@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import {
   Activity,
@@ -63,6 +63,7 @@ import {
   startOfDayPKT,
   statusAt,
   supervisorForShift,
+  transferOperatorDrums,
   type Batch,
   type Check,
   type CheckStatus,
@@ -73,11 +74,11 @@ import { ENABLE_ADVANCED_WORKSPACE } from "@/lib/demo-config";
 
 const cx = (...v: (string | false | undefined)[]) => v.filter(Boolean).join(" ");
 const fmt = (n: number) =>
-  new Intl.DateTimeFormat("en-GB", {
+  new Intl.DateTimeFormat("en-US", {
     timeZone: "Asia/Karachi",
-    hour: "2-digit",
+    hour: "numeric",
     minute: "2-digit",
-    hour12: false,
+    hour12: true,
   }).format(n);
 const duration = (ms: number) => {
   const m = Math.max(0, Math.floor(ms / 60000));
@@ -95,11 +96,11 @@ const statusClass: Record<CheckStatus, string> = {
   missed: "bg-red-50 text-red-700",
 };
 const statusText: Record<CheckStatus, string> = {
-  upcoming: "On Schedule",
-  due_soon: "Due Soon",
-  overdue: "Overdue",
+  upcoming: "On schedule",
+  due_soon: "Due soon",
+  overdue: "Late",
   done: "Done",
-  missed: "Missed",
+  missed: "Late",
 };
 
 const demoCheckId = "C-37-1";
@@ -676,39 +677,69 @@ export function ProductionView() {
     return () => window.clearTimeout(timer);
   }, [demoPhase, update]);
 
+  const d07Ref = useRef<HTMLDivElement | null>(null);
+  const preDemoStateRef = useRef<ProductionState | null>(null);
+  const [breakOpen, setBreakOpen] = useState(false);
+  const [replacementId, setReplacementId] = useState<string>("");
+  const [handoverBusy, setHandoverBusy] = useState(false);
+
+  useEffect(() => {
+    if (demoPhase > 0 && d07Ref.current) {
+      d07Ref.current.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }, [demoPhase]);
+
   const playDemo = () => {
+    if (!preDemoStateRef.current) {
+      preDemoStateRef.current = state;
+    }
     update((current) => createPitchState(current.now, false));
     setDemoPhase(1);
+  };
+
+  const stopDemo = () => {
+    setDemoPhase(0);
+    if (preDemoStateRef.current) {
+      const saved = preDemoStateRef.current;
+      preDemoStateRef.current = null;
+      update(() => saved);
+    }
   };
 
   return (
     <div className={cx("space-y-4 sm:space-y-5", view === "operator" && "mx-auto max-w-6xl")}>
       {view === "overview" && !ENABLE_ADVANCED_WORKSPACE && (
         <>
-          <div className="flex flex-wrap items-end justify-between gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
-              <p className="text-xs font-semibold uppercase tracking-[.12em] text-primary">
-                {fmt(state.now)} PKT · Shift {shiftAt(state.now) ?? "—"}
-              </p>
-              <h1 className="mt-1 text-2xl font-semibold tracking-tight sm:text-3xl">
+              <h1 className="text-2xl font-semibold tracking-tight text-slate-900 sm:text-3xl">
                 Tannery Board
               </h1>
-              <p className="mt-1 text-sm text-muted-foreground">
-                Every drum, its next check, and the person responsible.
-              </p>
             </div>
-            <Button
-              onClick={playDemo}
-              disabled={demoPhase >= 1 && demoPhase <= 5}
-              className="h-11 w-full justify-center px-5 sm:w-auto"
-            >
-              <Play className="mr-2 size-4" />
-              {demoPhase >= 1 && demoPhase <= 5
-                ? "Demo playing"
-                : demoPhase === 6
-                  ? "Play demo again"
-                  : "Play demo"}
-            </Button>
+            <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+              {demoPhase > 0 && (
+                <Button
+                  variant="outline"
+                  onClick={stopDemo}
+                  className="h-11 flex-1 justify-center px-4 sm:flex-none"
+                >
+                  <X className="mr-2 size-4" />
+                  Reset demo
+                </Button>
+              )}
+              <Button
+                onClick={playDemo}
+                disabled={demoPhase >= 1 && demoPhase <= 5}
+                className="h-11 flex-1 justify-center px-5 sm:flex-none"
+              >
+                <Play className="mr-2 size-4" />
+                {demoPhase >= 1 && demoPhase <= 5
+                  ? "Demo playing"
+                  : demoPhase === 6
+                    ? "Play demo again"
+                    : "Play demo"}
+              </Button>
+            </div>
           </div>
 
           {demoPhase > 0 && (
@@ -718,83 +749,21 @@ export function ProductionView() {
             >
               <span className="mr-2 inline-block size-2 rounded-full bg-primary align-middle" />
               {demoPhase === 1 &&
-                "Bilal steps away for prayer. No cover is chosen; D-07 is due in 10 minutes."}
+                "Bilal steps away. No cover is chosen; D-07 is due in 10 minutes."}
               {demoPhase === 2 &&
-                "D-07 is 5 minutes overdue. Rashid has been alerted because no cover was assigned."}
+                "D-07 is late. Rashid has been informed because no cover was assigned."}
               {demoPhase === 3 && "Rashid reassigns D-07 to Kamran."}
-              {demoPhase === 4 && "Kamran completes the overdue check. D-07 is clear."}
+              {demoPhase === 4 && "Kamran completes the late check. D-07 is clear."}
               {demoPhase === 5 &&
-                "Same situation with cover: Bilal chooses Kamran before stepping away. Kamran is alerted in time and D-07 stays green."}
+                "Same situation with cover: Bilal chooses Kamran before stepping away. D-07 stays green."}
               {demoPhase === 6 &&
-                "Kamran completes the check before it is due. The drum stays on schedule."}
+                "Kamran completes the check before it is due. D-07 stays on schedule."}
             </div>
           )}
 
-          {demoPhase === 2 && (
-            <div
-              className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
-              role="alert"
-            >
-              <div className="max-w-sm">
-                <p className="text-sm font-semibold">Supervisor notified · Rashid</p>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  An uncovered overdue check sends an in-app alert for review.
-                </p>
-              </div>
-              <div className="w-full max-w-[270px] rounded-[1.65rem] border-[5px] border-slate-800 bg-slate-100 p-2.5 shadow-md">
-                <div className="mx-auto mb-2 h-1 w-10 rounded-full bg-slate-400" />
-                <div className="rounded-xl bg-white p-3 text-sm shadow-sm">
-                  <div className="flex items-center gap-1.5 text-[10px] font-semibold text-emerald-800">
-                    <MessageCircle className="size-3" /> Production Flow{" "}
-                    <span className="ml-auto font-normal text-slate-400">Now</span>
-                  </div>
-                  <p className="mt-2 leading-5 text-slate-800">
-                    “D-07 check overdue. Bilal away, no cover.”
-                  </p>
-                </div>
-              </div>
-            </div>
-          )}
-
-          <div className="grid grid-cols-3 gap-2 sm:flex sm:flex-wrap sm:gap-3">
-            <BoardMetric
-              label="Due soon"
-              value={
-                state.checks.filter(
-                  (check) =>
-                    check.completedAt === null &&
-                    check.dueAt >= state.now &&
-                    check.dueAt <= state.now + 30 * 60_000,
-                ).length
-              }
-              tone="amber"
-            />
-            <BoardMetric
-              label="Overdue"
-              value={
-                state.checks.filter(
-                  (check) => check.completedAt === null && check.dueAt <= state.now,
-                ).length
-              }
-              tone="red"
-            />
-            <BoardMetric label="Waiting for garment" value={waiting.length} tone="blue" />
-          </div>
-
-          <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_300px]">
+          <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_280px]">
             <section>
-              <div className="mb-3 flex items-center justify-between">
-                <h2 className="text-base font-semibold">
-                  Active drums{" "}
-                  <span className="ml-1 text-sm font-normal text-muted-foreground">
-                    · 8 running
-                  </span>
-                </h2>
-                <Link to="/operator" className="text-sm font-medium text-primary hover:underline">
-                  Open operator phone →
-                </Link>
-              </div>
-              <div className="grid grid-cols-2 gap-2.5 sm:gap-3 xl:grid-cols-4">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 sm:gap-4">
                 {state.drums
                   .filter((drum) => drum.status === "running")
                   .slice(0, 8)
@@ -811,135 +780,101 @@ export function ProductionView() {
                         ? state.people.find((person) => person.id === owner.coverPersonId)
                         : undefined;
                     const actualStatus = check ? getStatus(check) : "done";
-                    const status = cover && actualStatus !== "overdue" ? "upcoming" : actualStatus;
-                    const statusStyle =
-                      status === "overdue"
-                        ? "border-red-200 bg-white"
-                        : status === "due_soon"
-                          ? "border-amber-200 bg-white"
-                          : "border-slate-200 bg-white";
-                    const dotStyle =
-                      status === "overdue"
-                        ? "bg-red-500"
-                        : status === "due_soon"
-                          ? "bg-amber-500"
-                          : "bg-emerald-500";
+                    const status: CheckStatus =
+                      cover && actualStatus !== "overdue" ? "upcoming" : actualStatus;
+                    const isLate = status === "overdue" || status === "missed";
+                    const isDueSoon = status === "due_soon";
+                    const isDemoHighlight = demoPhase > 0 && drum.id === "D-07";
+
+                    const cardBorder = isLate
+                      ? "border-red-300 bg-red-50/40"
+                      : isDueSoon
+                        ? "border-amber-300 bg-amber-50/30"
+                        : "border-slate-200 bg-white";
+
+                    const badgeStyle = isLate
+                      ? "bg-red-100 text-red-800"
+                      : isDueSoon
+                        ? "bg-amber-100 text-amber-800"
+                        : "bg-emerald-100 text-emerald-800";
+
+                    const dotStyle = isLate
+                      ? "bg-red-600"
+                      : isDueSoon
+                        ? "bg-amber-500"
+                        : "bg-emerald-600";
+
+                    const statusLabel = isLate
+                      ? "Late"
+                      : isDueSoon
+                        ? "Due soon"
+                        : "On schedule";
+
                     return (
-                      <button
+                      <div
                         key={drum.id}
-                        onClick={() => setSelectedDrumId(drum.id)}
+                        ref={drum.id === "D-07" ? d07Ref : undefined}
                         className={cx(
-                          "min-h-[132px] rounded-xl border p-3 text-left transition-shadow hover:border-slate-300 hover:shadow-md sm:min-h-[156px] sm:p-3.5",
-                          statusStyle,
+                          "flex flex-col justify-between rounded-xl border p-4 shadow-sm transition-all",
+                          cardBorder,
+                          isDemoHighlight && "ring-2 ring-primary ring-offset-2",
                         )}
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-lg font-bold tracking-tight">{drum.id}</span>
-                          <span className="flex items-center gap-1.5 text-xs font-semibold">
-                            <i className={cx("size-2.5 rounded-full", dotStyle)} />
-                            {cover
-                              ? "Covered"
-                              : status === "due_soon"
-                                ? "Due soon"
-                                : status === "overdue"
-                                  ? "Overdue"
-                                  : check
-                                    ? "On schedule"
-                                    : "Check done"}
+                          <span className="text-xl font-bold tracking-tight text-slate-900">
+                            {drum.id}
+                          </span>
+                          <span
+                            className={cx(
+                              "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold",
+                              badgeStyle,
+                            )}
+                          >
+                            <i className={cx("size-2 rounded-full", dotStyle)} />
+                            {statusLabel}
                           </span>
                         </div>
-                        <p className="mt-1 truncate text-[13px] font-semibold sm:text-sm">
-                          {owner?.name ?? "Unassigned"}
-                          {cover ? (
-                            <span className="font-normal text-slate-600">
-                              {" "}
-                              · {cover.name} covering
-                            </span>
-                          ) : null}
+
+                        <p className="mt-3 truncate text-base font-semibold text-slate-900">
+                          {cover ? cover.name : owner?.name ?? "Unassigned"}
                         </p>
-                        <p className="mt-0.5 truncate text-[10px] text-slate-600 sm:text-xs">
-                          {batch?.id ?? "No batch"} · {simpleStage(batch?.currentStage ?? "")}
+
+                        <p className="mt-1 text-sm font-medium text-slate-600">
+                          {check ? `Next check: ${fmt(check.dueAt)}` : "Next check: —"}
                         </p>
-                        <p
-                          className={cx(
-                            "mt-3 font-mono text-[17px] font-semibold tracking-tight tabular-nums sm:text-2xl",
-                            status === "overdue"
-                              ? "text-red-700"
-                              : status === "due_soon"
-                                ? "text-amber-700"
-                                : "text-slate-900",
-                          )}
-                        >
-                          {check ? countdown(check.dueAt, state.now) : "Complete"}
-                        </p>
-                        <p className="mt-0.5 text-[10px] text-slate-600 sm:mt-1 sm:text-xs">
-                          {check ? `Next check · ${fmt(check.dueAt)}` : "No open check"}
-                        </p>
-                      </button>
+
+                        {isLate && (
+                          <p className="mt-2.5 rounded-md bg-red-100 px-2.5 py-1.5 text-xs font-semibold text-red-800">
+                            Late - Rashid informed
+                          </p>
+                        )}
+                      </div>
                     );
                   })}
               </div>
-              {state.drums.some(
-                (drum) => drum.status === "idle" || drum.status === "maintenance",
-              ) && (
-                <p className="mt-3 rounded-lg bg-slate-100 px-3 py-2 text-xs text-slate-600">
-                  Other drums: {state.drums.filter((drum) => drum.status === "idle").length} idle ·{" "}
-                  {state.drums.filter((drum) => drum.status === "maintenance").length} in
-                  maintenance
-                </p>
-              )}
             </section>
 
-            <aside className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm sm:p-4">
-              <div className="mb-1 flex items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-sm font-semibold">Waiting for garment</h2>
-                  <p className="mt-0.5 text-[11px] text-slate-500">Batches ready for pickup</p>
-                </div>
-                <span className="grid size-7 shrink-0 place-items-center rounded-full bg-sky-50 text-xs font-semibold text-sky-800">
+            <aside className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold text-slate-900">Waiting for garment</h2>
+                <span className="grid size-6 shrink-0 place-items-center rounded-full bg-slate-100 text-xs font-semibold text-slate-700">
                   {waiting.length}
                 </span>
               </div>
-              <div className="mt-2 space-y-2">
-                {waiting.map((handover) => {
-                  const batch = state.batches.find((item) => item.id === handover.batchId);
-                  const waitMinutes = Math.max(
-                    0,
-                    Math.floor((state.now - handover.requestedAt) / 60_000),
-                  );
-                  const tone =
-                    waitMinutes >= state.redWait
-                      ? "text-red-700"
-                      : waitMinutes >= state.amberWait
-                        ? "text-amber-700"
-                        : "text-slate-600";
-                  return (
-                    <div
-                      key={handover.id}
-                      className="flex items-center justify-between gap-3 rounded-lg border border-slate-100 bg-slate-50/70 px-3 py-2.5"
-                    >
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-semibold text-slate-900">
-                          {handover.batchId}
-                        </p>
-                        <p className="mt-0.5 text-[11px] text-slate-500">
-                          {batch?.pieces ?? 0} pieces · {batch?.hideType ?? "Leather"}
-                        </p>
-                      </div>
-                      <div
-                        className={cx(
-                          "flex shrink-0 items-center gap-1.5 text-xs font-semibold",
-                          tone,
-                        )}
-                      >
-                        <Clock3 className="size-3.5" />
-                        {duration(state.now - handover.requestedAt)}
-                      </div>
-                    </div>
-                  );
-                })}
+              <div className="mt-3 space-y-2">
+                {waiting.map((handover) => (
+                  <div
+                    key={handover.id}
+                    className="flex items-center justify-between rounded-lg border border-slate-100 bg-slate-50 px-3 py-2"
+                  >
+                    <span className="text-sm font-medium text-slate-800">
+                      Garment pickup
+                    </span>
+                    <span className="text-xs text-slate-500">Ready</span>
+                  </div>
+                ))}
                 {waiting.length === 0 && (
-                  <p className="py-3 text-sm text-slate-500">No batches waiting for garment.</p>
+                  <p className="py-2 text-sm text-slate-500">None waiting.</p>
                 )}
               </div>
             </aside>
@@ -2046,226 +1981,203 @@ export function ProductionView() {
       )}
 
       {view === "operator" && (
-        <>
-          <PageHeading
-            title="Operator phone"
-            sub="Your assigned check, clear context, and a fast completion flow."
-          />
-          <div className="grid gap-5 lg:grid-cols-[minmax(0,1.4fr)_minmax(300px,0.8fr)]">
-            {(() => {
-              const check = state.checks
-                .filter((c) => {
-                  const assigned = state.people.find((person) => person.id === c.assignedToId);
-                  return (
-                    c.completedAt === null &&
-                    (c.assignedToId === state.selectedOperatorId ||
-                      (assigned?.coverPersonId === state.selectedOperatorId &&
-                        assigned.available === false))
-                  );
-                })
-                .sort((a, b) => a.dueAt - b.dueAt)[0];
-              const batch = check ? state.batches.find((b) => b.id === check.batchId) : null;
-              const taskOwner = check
-                ? state.people.find((person) => person.id === check.assignedToId)
-                : null;
-              const coverOperator = taskOwner?.coverPersonId
-                ? state.people.find((person) => person.id === taskOwner.coverPersonId)
-                : null;
-              return check && batch ? (
-                <Card className="overflow-hidden border-slate-200 bg-white shadow-sm">
-                  <div
-                    className={cx(
-                      "h-1.5",
-                      getStatus(check) === "overdue"
-                        ? "bg-red-500"
-                        : getStatus(check) === "due_soon"
-                          ? "bg-amber-500"
-                          : "bg-emerald-500",
-                    )}
-                  />
-                  <CardContent className="p-5 sm:p-6">
-                    <div
-                      className="mb-4 rounded-2xl border border-emerald-200 bg-[#e9f7ee] p-3.5"
-                      role="status"
-                    >
-                      <div className="flex items-center gap-2 text-[10px] font-semibold text-emerald-900">
-                        <MessageCircle className="size-3.5" /> Production Flow
-                        <span className="ml-auto font-normal text-emerald-800">now</span>
-                      </div>
-                      <p className="mt-2 text-sm font-medium text-emerald-950">
-                        {coverOperator
-                          ? `${coverOperator.name}, you are covering ${taskOwner?.name} on ${batch.drumId}.`
-                          : `${batch.drumId ?? "Your drum"} needs a rotation and sample check.`}
-                      </p>
-                      <p className="mt-1 text-xs text-emerald-800">
-                        Complete by {fmt(check.dueAt)} PKT.
-                      </p>
-                    </div>
-                    <div className="flex items-start justify-between gap-4">
-                      <Badge className={statusClass[getStatus(check)]}>
-                        {statusText[getStatus(check)]}
-                      </Badge>
-                      <div className="text-right">
-                        <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400">
-                          Due at
-                        </p>
-                        <span className="mt-0.5 block font-mono text-sm font-semibold text-slate-700">
-                          {fmt(check.dueAt)} PKT
+        <div className="mx-auto w-full max-w-md space-y-4">
+          {(() => {
+            const currentOperator = state.people.find(
+              (person) => person.id === state.selectedOperatorId,
+            );
+            const operators = state.people.filter((person) => person.role === "Operator");
+            const availableReplacements = operators.filter(
+              (person) => person.id !== state.selectedOperatorId && person.available,
+            );
+            const operatorChecks = state.checks
+              .filter(
+                (c) =>
+                  c.completedAt === null &&
+                  (c.assignedToId === state.selectedOperatorId ||
+                    state.batches.find((b) => b.id === c.batchId)?.assignedOperatorId ===
+                      state.selectedOperatorId),
+              )
+              .sort((a, b) => a.dueAt - b.dueAt);
+            const check = operatorChecks[0];
+            const upcomingChecks = operatorChecks.slice(1);
+            const batch = check ? state.batches.find((b) => b.id === check.batchId) : null;
+            const status = check ? getStatus(check) : "done";
+            const isLate = status === "overdue" || status === "missed";
+            const isDueSoon = status === "due_soon";
+            const badgeStyle = isLate
+              ? "bg-red-100 text-red-800"
+              : isDueSoon
+                ? "bg-amber-100 text-amber-800"
+                : "bg-emerald-100 text-emerald-800";
+            const dotStyle = isLate
+              ? "bg-red-600"
+              : isDueSoon
+                ? "bg-amber-500"
+                : "bg-emerald-600";
+            const statusLabel = isLate ? "Late" : isDueSoon ? "Due soon" : "On schedule";
+
+            return (
+              <>
+                {check && batch ? (
+                  <Card className="overflow-hidden border-slate-200 bg-white shadow-sm">
+                    <CardContent className="space-y-5 p-5 sm:p-6">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-3xl font-bold tracking-tight text-slate-900">
+                          {batch.drumId ?? "Drum"}
                         </span>
                         <span
                           className={cx(
-                            "mt-1 block text-xs font-semibold",
-                            getStatus(check) === "overdue"
-                              ? "text-red-700"
-                              : getStatus(check) === "due_soon"
-                                ? "text-amber-700"
-                                : "text-slate-500",
+                            "inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold",
+                            badgeStyle,
                           )}
                         >
-                          {countdown(check.dueAt, state.now)}
+                          <i className={cx("size-2 rounded-full", dotStyle)} />
+                          {statusLabel}
                         </span>
                       </div>
-                    </div>
-                    <h3 className="mt-4 text-2xl font-semibold tracking-[-0.035em] text-slate-900">
-                      {check.label}
-                    </h3>
-                    <p className="mt-2 text-sm text-slate-500">
-                      Batch {batch.id} · {batch.drumId ?? "Off drum"} ·{" "}
-                      {simpleStage(batch.currentStage)}
-                    </p>
-                    <div className="my-5 grid gap-3 sm:grid-cols-2">
-                      <div className="rounded-xl border border-slate-100 bg-slate-50 p-4">
-                        <p className="text-[10px] font-semibold uppercase tracking-[0.13em] text-slate-400">
-                          Assignment
+
+                      <div className="space-y-1">
+                        <p className="text-lg font-semibold text-slate-900">
+                          {currentOperator?.name ?? "Operator"}
                         </p>
-                        <p className="mt-1.5 text-sm font-semibold text-slate-800">
-                          {(() => {
-                            const owner = state.people.find(
-                              (person) => person.id === check.assignedToId,
-                            );
-                            const cover = owner?.coverPersonId
-                              ? state.people.find((person) => person.id === owner.coverPersonId)
-                              : null;
-                            return owner
-                              ? `${owner.name}${cover ? ` · Covered by ${cover.name}` : ""}`
-                              : "Unassigned";
-                          })()}
+                        <p className="text-base font-medium text-slate-600">
+                          Next check: {fmt(check.dueAt)}
                         </p>
                       </div>
-                      <div className="rounded-xl border border-slate-100 bg-slate-50 p-4">
-                        <p className="text-[10px] font-semibold uppercase tracking-[0.13em] text-slate-400">
-                          Production stage
+
+                      {isLate && (
+                        <p className="rounded-lg bg-red-100 px-3 py-2 text-sm font-semibold text-red-800">
+                          Late - Rashid informed
                         </p>
-                        <p className="mt-1.5 text-sm font-semibold text-slate-800">
-                          {simpleStage(batch.currentStage)}
-                        </p>
+                      )}
+
+                      <div className="space-y-3 pt-2">
+                        <Button
+                          className="h-14 w-full rounded-xl text-lg font-bold"
+                          onClick={() => completeCheck(check)}
+                        >
+                          <CheckCircle2 className="mr-2 size-5" />
+                          Done
+                        </Button>
+                        <Button
+                          variant="outline"
+                          className="h-14 w-full rounded-xl border-slate-300 text-lg font-semibold"
+                          onClick={() => {
+                            setReplacementId("");
+                            setBreakOpen(true);
+                          }}
+                        >
+                          Going on break
+                        </Button>
                       </div>
+                    </CardContent>
+                  </Card>
+                ) : (
+                  <Card className="border-slate-200 bg-white shadow-sm">
+                    <CardContent className="space-y-2 p-6 text-center">
+                      <p className="text-lg font-semibold text-slate-900">
+                        {currentOperator?.name ?? "Operator"}
+                      </p>
+                      <p className="text-sm text-slate-600">No checks due right now.</p>
+                    </CardContent>
+                  </Card>
+                )}
+
+                {upcomingChecks.length > 0 && (
+                  <Card className="border-slate-200 bg-white shadow-sm">
+                    <CardHeader className="pb-2">
+                      <CardTitle className="text-sm font-semibold text-slate-900">
+                        Upcoming checks
+                      </CardTitle>
+                    </CardHeader>
+                    <CardContent className="space-y-2">
+                      {upcomingChecks.map((c) => {
+                        const b = state.batches.find((item) => item.id === c.batchId);
+                        return (
+                          <div
+                            key={c.id}
+                            className="flex items-center justify-between rounded-lg border border-slate-100 bg-slate-50 px-3 py-2.5"
+                          >
+                            <span className="text-sm font-semibold text-slate-900">
+                              {b?.drumId ?? "Drum"}
+                            </span>
+                            <span className="text-sm font-medium text-slate-600">
+                              {fmt(c.dueAt)}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </CardContent>
+                  </Card>
+                )}
+
+                <Dialog open={breakOpen} onOpenChange={setBreakOpen}>
+                  <DialogContent className="sm:max-w-md">
+                    <DialogHeader>
+                      <DialogTitle>Who will cover your drums?</DialogTitle>
+                      <DialogDescription>
+                        Select one operator to take over all drums assigned to{" "}
+                        {currentOperator?.name ?? "you"}.
+                      </DialogDescription>
+                    </DialogHeader>
+                    <div className="space-y-2 py-2">
+                      {availableReplacements.map((op) => (
+                        <button
+                          key={op.id}
+                          type="button"
+                          onClick={() => setReplacementId(op.id)}
+                          className={cx(
+                            "flex w-full items-center justify-between rounded-xl border px-4 py-3 text-left text-base font-medium transition-colors",
+                            replacementId === op.id
+                              ? "border-primary bg-primary/5 text-slate-900"
+                              : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50",
+                          )}
+                        >
+                          <span>{op.name}</span>
+                          {replacementId === op.id && (
+                            <CheckIcon className="size-5 text-primary" />
+                          )}
+                        </button>
+                      ))}
+                      {availableReplacements.length === 0 && (
+                        <p className="text-sm text-slate-500">No available operators.</p>
+                      )}
                     </div>
-                    <label className="block text-xs font-semibold text-slate-600">
-                      Completion note <span className="font-normal text-slate-400">Optional</span>
-                    </label>
-                    <Textarea
-                      className="mt-2 min-h-[64px] rounded-xl border-slate-200 bg-slate-50/60 p-3 text-sm focus:bg-white"
-                      value={note}
-                      onChange={(e) => setNote(e.target.value)}
-                      placeholder="Add an optional note"
-                    />
-                    <Button
-                      className="mt-4 h-14 w-full rounded-xl text-lg font-bold"
-                      onClick={() => completeCheck(check)}
-                    >
-                      <CheckCircle2 className="mr-2 size-4" />
-                      Complete check
-                    </Button>
-                    <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                    <DialogFooter className="gap-2 sm:gap-0">
                       <Button
-                        className="h-11 text-slate-600 hover:text-slate-900"
-                        variant="ghost"
-                        onClick={() => reportIssue(batch)}
+                        type="button"
+                        variant="outline"
+                        onClick={() => setBreakOpen(false)}
+                        disabled={handoverBusy}
                       >
-                        Report issue
+                        Cancel
                       </Button>
                       <Button
-                        className="h-11 rounded-xl"
-                        variant="outline"
+                        type="button"
+                        disabled={!replacementId || handoverBusy}
                         onClick={() => {
-                          setAwayPersonId(state.selectedOperatorId);
-                          setAwayReason("Break");
-                          setCoverPersonId("");
-                          setConfirmUncovered(false);
+                          if (!replacementId || handoverBusy) return;
+                          setHandoverBusy(true);
+                          const targetName =
+                            operators.find((o) => o.id === replacementId)?.name ?? "replacement";
+                          update((current) =>
+                            transferOperatorDrums(current, state.selectedOperatorId, replacementId),
+                          );
+                          setBreakOpen(false);
+                          setHandoverBusy(false);
+                          toast.success(`All drums transferred to ${targetName}`);
                         }}
                       >
-                        I need to step away
+                        Confirm handover
                       </Button>
-                    </div>
-                  </CardContent>
-                </Card>
-              ) : (
-                <Card>
-                  <CardContent className="p-8 text-center">
-                    <ShieldCheck className="mx-auto size-8 text-emerald-600" />
-                    <p className="mt-3 font-semibold">You’re all caught up</p>
-                    <p className="mt-1 text-sm text-muted-foreground">
-                      {state.selectedOperatorId
-                        ? "No open checks are assigned to this operator."
-                        : "No operator is available on this shift. Select an operator above to review their checks."}
-                    </p>
-                  </CardContent>
-                </Card>
-              );
-            })()}
-            <Card className="h-fit">
-              <CardHeader className="pb-3">
-                <CardTitle className="text-base">Upcoming checks</CardTitle>
-                <p className="text-xs text-muted-foreground">Your next assigned work</p>
-              </CardHeader>
-              <CardContent className="space-y-2">
-                {state.checks
-                  .filter(
-                    (c) =>
-                      c.completedAt === null &&
-                      (c.assignedToId === state.selectedOperatorId ||
-                        state.people.find((person) => person.id === c.assignedToId)
-                          ?.coverPersonId === state.selectedOperatorId),
-                  )
-                  .sort((a, b) => a.dueAt - b.dueAt)
-                  .slice(0, 5)
-                  .map((c) => {
-                    const batch = state.batches.find((b) => b.id === c.batchId);
-                    return (
-                      <div
-                        key={c.id}
-                        className="flex items-center justify-between gap-3 rounded-lg border p-3 text-sm"
-                      >
-                        <div className="min-w-0">
-                          <p className="truncate font-medium">
-                            {batch?.drumId ?? "Off drum"} · {batch?.id}
-                          </p>
-                          <p className="truncate text-xs text-muted-foreground">{c.label}</p>
-                        </div>
-                        <span className="shrink-0 font-mono text-xs text-slate-600">
-                          {fmt(c.dueAt)}
-                        </span>
-                      </div>
-                    );
-                  })}
-                {state.checks.every(
-                  (c) =>
-                    c.completedAt !== null ||
-                    (c.assignedToId !== state.selectedOperatorId &&
-                      state.people.find((person) => person.id === c.assignedToId)?.coverPersonId !==
-                        state.selectedOperatorId),
-                ) && <p className="text-sm text-muted-foreground">No upcoming checks assigned.</p>}
-                <div className="border-t pt-3 text-xs text-muted-foreground">
-                  Shift{" "}
-                  {state.people.find((person) => person.id === state.selectedOperatorId)?.shift ??
-                    "—"}{" "}
-                  · Current time {fmt(state.now)} PKT
-                </div>
-              </CardContent>
-            </Card>
-          </div>
-        </>
+                    </DialogFooter>
+                  </DialogContent>
+                </Dialog>
+              </>
+            );
+          })()}
+        </div>
       )}
 
       {view === "settings" && (

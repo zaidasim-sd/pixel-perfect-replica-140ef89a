@@ -867,3 +867,65 @@ export function advanceState(state: ProductionState, to: number): ProductionStat
         )?.id ?? "");
   return { ...state, now: to, checks, alerts, events, selectedOperatorId };
 }
+
+export function transferOperatorDrums(
+  state: ProductionState,
+  fromOperatorId: string,
+  toOperatorId: string,
+): ProductionState {
+  if (!fromOperatorId || !toOperatorId || fromOperatorId === toOperatorId) {
+    return state;
+  }
+  const fromPerson = state.people.find((p) => p.id === fromOperatorId);
+  const toPerson = state.people.find((p) => p.id === toOperatorId);
+  if (!fromPerson || !toPerson) return state;
+
+  const affectedBatchIds = new Set(
+    state.batches.filter((b) => b.assignedOperatorId === fromOperatorId).map((b) => b.id),
+  );
+
+  const batches = state.batches.map((batch) =>
+    batch.assignedOperatorId === fromOperatorId
+      ? { ...batch, assignedOperatorId: toOperatorId }
+      : batch,
+  );
+
+  const checks = state.checks.map((check) =>
+    check.completedAt === null &&
+    (check.assignedToId === fromOperatorId || affectedBatchIds.has(check.batchId))
+      ? { ...check, assignedToId: toOperatorId }
+      : check,
+  );
+
+  const people = state.people.map((person) =>
+    person.id === fromOperatorId
+      ? {
+          ...person,
+          available: false,
+          awayReason: "Break",
+          awaySince: state.now,
+          coverPersonId: toOperatorId,
+        }
+      : person,
+  );
+
+  const events = [
+    ...state.events,
+    ...Array.from(affectedBatchIds).map((batchId, index) => ({
+      id: `EV-break-${state.now}-${index}`,
+      batchId,
+      timestamp: state.now,
+      actorId: fromOperatorId,
+      type: "Break handover",
+      message: `${fromPerson.name} went on break. Drums transferred to ${toPerson.name}.`,
+    })),
+  ];
+
+  return {
+    ...state,
+    batches,
+    checks,
+    people,
+    events,
+  };
+}

@@ -5,6 +5,7 @@ import {
   shiftAt,
   statusAt,
   stages,
+  transferOperatorDrums,
 } from "@/lib/production-flow";
 import { loadDemoScenario } from "@/components/production/app-shell";
 

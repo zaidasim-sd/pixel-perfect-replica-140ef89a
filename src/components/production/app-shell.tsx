@@ -243,9 +243,6 @@ export function AppShell({ children }: { children: ReactNode }) {
             </div>
           </div>
         </header>
-        <div className="border-b border-slate-200 bg-slate-100 px-3 py-1.5 text-center text-[10px] leading-4 text-slate-600 sm:px-4 sm:text-[11px]">
-          Concept preview · Illustrative data · Not connected to factory equipment
-        </div>
         <main className="mx-auto w-full max-w-[1440px] p-3 sm:p-8">{children}</main>
       </div>
     );
@@ -283,9 +280,6 @@ export function AppShell({ children }: { children: ReactNode }) {
             </nav>
           </div>
         </header>
-        <div className="border-b border-slate-200 bg-slate-100 px-3 py-1.5 text-center text-[10px] leading-4 text-slate-600 sm:px-4 sm:text-[11px]">
-          Concept preview · Illustrative data · Not connected to factory equipment
-        </div>
         <main className="mx-auto w-full max-w-[1600px] p-4 sm:p-6">{children}</main>
       </div>
     );
