@@ -203,7 +203,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   if (location.pathname === "/operator") {
     const operator = operators.find((person) => person.id === state.selectedOperatorId);
     return (
-      <div className="min-h-screen bg-slate-50 text-slate-900">
+      <div className="bg-slate-50 text-slate-900">
         <header className="border-b border-slate-200 bg-white">
           <div className="mx-auto flex max-w-[1440px] flex-col items-stretch justify-between gap-3 px-3 py-3 sm:min-h-16 sm:flex-row sm:items-center sm:px-8">
             <div className="flex items-center gap-3">
@@ -251,13 +251,19 @@ export function AppShell({ children }: { children: ReactNode }) {
   if (!ENABLE_ADVANCED_WORKSPACE) {
     if (location.pathname !== "/") return null;
     return (
-      <div className="min-h-screen bg-slate-50 text-slate-900">
+      <div className="bg-slate-50 text-slate-900">
         <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 backdrop-blur">
           <div className="mx-auto flex min-h-[68px] max-w-[1600px] flex-col items-stretch justify-center gap-2 px-3 py-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:px-7 sm:py-0">
             <div className="flex items-center gap-2.5 sm:gap-3">
               <ProductionMark />
               <div>
-                <p className="text-sm font-semibold">Production Flow</p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="text-sm font-semibold">Production Flow</p>
+                  <span className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[11px] font-medium tracking-wide text-slate-600">
+                    <span className="size-1.5 rounded-full bg-amber-500" />
+                    Private Demonstration – Not for Production Use
+                  </span>
+                </div>
                 <p className="text-xs text-slate-500">Tannery operations</p>
               </div>
             </div>

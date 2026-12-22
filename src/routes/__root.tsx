@@ -13,6 +13,8 @@ import { type ReactNode } from "react";
 import appCss from "../styles.css?url";
 import { ProductionProvider } from "@/lib/production-state";
 import { AppShell } from "@/components/production/app-shell";
+import { DemoFooter } from "@/components/production/demo-footer";
+import { DemoGate } from "@/components/production/demo-gate";
 import { Toaster } from "@/components/ui/sonner";
 
 function NotFoundComponent() {
@@ -79,6 +81,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
+      { name: "robots", content: "noindex, nofollow" },
       { title: "Production Flow | Concept Preview" },
       {
         name: "description",
@@ -133,9 +136,16 @@ function RootComponent() {
   return (
     <QueryClientProvider client={queryClient}>
       <ProductionProvider>
-        <AppShell>
-          <Outlet />
-        </AppShell>
+        <DemoGate>
+          <div className="flex min-h-screen flex-col">
+            <div className="flex-1">
+              <AppShell>
+                <Outlet />
+              </AppShell>
+            </div>
+            <DemoFooter />
+          </div>
+        </DemoGate>
         <Toaster richColors position="bottom-right" />
       </ProductionProvider>
     </QueryClientProvider>
