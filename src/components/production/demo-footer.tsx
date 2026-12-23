@@ -1,5 +1,6 @@
 export function DemoFooter() {
   return (
+    // <footer className="border-t border-slate-200 bg-white text-slate-500"></footer>
     <footer className="border-t border-slate-200 bg-white text-slate-500">
       <div className="mx-auto max-w-[1600px] px-4 py-4 sm:px-6">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -24,6 +25,7 @@ export function DemoFooter() {
               <img
                 src="/vision71-logo.png"
                 alt="Vision71 Technologies"
+                className="h-16 w-auto object-contain"
                 className="h-10 w-auto object-contain"
               />
             </a>
